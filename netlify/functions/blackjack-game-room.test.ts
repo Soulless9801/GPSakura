@@ -1,11 +1,12 @@
 import crypto from "node:crypto";
 
-import type * as DrizzleOrm from "drizzle-orm";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { post } from "../../src/test/http";
-
+import { games, players } from "../../db/schema";
 import { Game } from "../../src/blackjack/core/game";
+import { post } from "../../src/test/http";
+import { createNeonHarness } from "../../test/harness/neon";
 
 const SECRET = vi.hoisted(() => {
     process.env.SESSION_SECRET = "bj-test-secret";
@@ -14,97 +15,9 @@ const SECRET = vi.hoisted(() => {
 
 vi.mock("dotenv", () => ({ default: { config: vi.fn() } }));
 
-/**
- * A tiny in-memory stand-in for the drizzle query builder. It understands exactly the calls
- * the handler makes: select/from/where[/limit], insert/values/returning, update/set/where.
- */
-const fake = vi.hoisted(() => {
-    type Row = Record<string, unknown>;
-    type Pred = { kind: "eq"; name: string; val: unknown } | { kind: "and"; ps: Pred[] };
-    interface Column {
-        name: string;
-    }
-
-    const store = { players: [] as Row[], games: [] as Row[], nextGameId: 1, failWith: null as Error | null };
-
-    const rowsOf = (table: object): Row[] => ("username" in table ? store.players : store.games);
-    const matches = (row: Row, p: Pred): boolean =>
-        p.kind === "eq" ? row[p.name] === p.val : p.ps.every((q) => matches(row, q));
-    const guard = (): void => {
-        if (store.failWith) {throw store.failWith;}
-    };
-
-    const db = {
-        select(fields?: Record<string, Column>) {
-            return {
-                from(table: object) {
-                    return {
-                        where(pred: Pred) {
-                            const run = (): Row[] => {
-                                guard();
-                                const rows = rowsOf(table).filter((r) => matches(r, pred));
-                                if (!fields) {return rows.map((r) => ({ ...r }));}
-                                return rows.map((r) =>
-                                    Object.fromEntries(Object.entries(fields).map(([k, c]) => [k, r[c.name]])),
-                                );
-                            };
-                            return {
-                                limit: (n: number) => Promise.resolve().then(() => run().slice(0, n)),
-                                then: (ok: (r: Row[]) => unknown, bad?: (e: unknown) => unknown) =>
-                                    Promise.resolve().then(run).then(ok, bad),
-                            };
-                        },
-                    };
-                },
-            };
-        },
-        insert(table: object) {
-            return {
-                values(v: Row) {
-                    return {
-                        returning: (fields: Record<string, Column>) =>
-                            Promise.resolve().then(() => {
-                                guard();
-                                const row = { id: store.nextGameId++, ...v };
-                                rowsOf(table).push(row);
-                                return [Object.fromEntries(Object.entries(fields).map(([k, c]) => [k, row[c.name as "id"]]))];
-                            }),
-                    };
-                },
-            };
-        },
-        update(table: object) {
-            return {
-                set: (v: Row) => ({
-                    where: (pred: Pred) =>
-                        Promise.resolve().then(() => {
-                            guard();
-                            for (const row of rowsOf(table).filter((r) => matches(r, pred))) {Object.assign(row, v);}
-                        }),
-                }),
-            };
-        },
-    };
-
-    return {
-        store,
-        db,
-        eq: (col: Column, val: unknown): Pred => ({ kind: "eq", name: col.name, val }),
-        and: (...ps: Pred[]): Pred => ({ kind: "and", ps }),
-    };
-});
-
-vi.mock("@neondatabase/serverless", () => ({ neon: vi.fn(() => ({})) }));
-vi.mock("drizzle-orm/neon-http", () => ({ drizzle: vi.fn(() => fake.db) }));
-vi.mock("drizzle-orm", async (importOriginal) => ({
-    ...(await importOriginal<typeof DrizzleOrm>()),
-    eq: fake.eq,
-    and: fake.and,
-}));
-
 import handler from "../entrypoints/blackjack-game-room";
 
-const { store } = fake;
+let harness: Awaited<ReturnType<typeof createNeonHarness>>;
 
 const sign = (clientId: string): string => crypto.createHmac("sha256", SECRET).update(clientId).digest("hex");
 
@@ -149,17 +62,28 @@ const standSeed = (winner: string): number =>
         return g.getPlayerHand().getHandValue() < 21 && standResult(s).winner === winner;
     });
 
-const money = (id: number): number => (store.players.find((p) => p.id === id) as { money: number }).money;
+async function money(id: number): Promise<number> {
+    const [player] = await harness.drizzle.select({ money: players.money }).from(players).where(eq(players.id, id));
+    return player.money;
+}
 
-beforeEach(() => {
-    store.players = [
+const storedGames = () => harness.drizzle.select().from(games).orderBy(games.id);
+
+beforeAll(async () => {
+    harness = await createNeonHarness();
+});
+
+beforeEach(async () => {
+    await harness.reset();
+    await harness.drizzle.insert(players).values([
         { id: 1, username: "alice", money: 1000 },
         { id: 2, username: "bob", money: 1000 },
-    ];
-    store.games = [];
-    store.nextGameId = 1;
-    store.failWith = null;
+    ]);
+    await harness.pg.exec("select setval('players_id_seq', 2)");
+    seedGame(123);
 });
+
+afterAll(() => harness?.close());
 
 describe("authentication and validation", () => {
     it("requires an identity", async () => {
@@ -195,7 +119,7 @@ describe("authentication and validation", () => {
     });
 
     it("reports database failures as a 500 naming the function", async () => {
-        store.failWith = new Error("db down");
+        harness.failAll({ postgres: { code: "XX000", message: "db down" } });
         const res = await as(1, "money");
         expect(res.status).toBe(500);
         expect(res.json.error).toMatch(/blackjack-game-room: Internal server error db down/);
@@ -213,13 +137,13 @@ describe("money and refill", () => {
 
     it("refill adds 1000 and persists it", async () => {
         expect((await as(1, "refill")).json).toEqual({ money: 2000 });
-        expect(money(1)).toBe(2000);
+        expect(await money(1)).toBe(2000);
         expect((await as(1, "refill")).json).toEqual({ money: 3000 });
     });
 
     it("refill touches only the caller's balance", async () => {
         await as(1, "refill");
-        expect(money(2)).toBe(1000);
+        expect(await money(2)).toBe(1000);
     });
 
     // Design question rather than defect: refill works at any balance, so the bankroll is
@@ -233,7 +157,8 @@ describe("money and refill", () => {
         const res = await as(99, "refill");
         expect(res.json.error).toBe("Player not found");
         expect(res.json).not.toHaveProperty("money");
-        expect(store.players.find((p) => p.id === 99)).toBeUndefined();
+        const [player] = await harness.drizzle.select().from(players).where(eq(players.id, 99));
+        expect(player).toBeUndefined();
     });
 });
 
@@ -248,7 +173,7 @@ describe("starting a hand", () => {
     ])("rejects a bet that is %s", async (_label, bet) => {
         const res = await as(1, "start", { payload: { bet_amount: bet } });
         expect(res.json.error).toBe("Invalid bet amount");
-        expect(store.games).toHaveLength(0);
+        expect(await storedGames()).toHaveLength(0);
     });
 
     it("rejects a start with no payload", async () => {
@@ -268,8 +193,9 @@ describe("starting a hand", () => {
         seedGame(123);
         await as(1, "start", { payload: { bet_amount: 25 } });
 
-        expect(store.games).toHaveLength(1);
-        expect(store.games[0]).toMatchObject({
+        const rows = await storedGames();
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({
             id: 1,
             player_id: 1,
             bet_amount: 25,
@@ -311,7 +237,7 @@ describe("starting a hand", () => {
 
     it("does not take the bet until the hand is settled", async () => {
         await as(1, "start", { payload: { bet_amount: 100 } });
-        expect(money(1)).toBe(1000);
+        expect(await money(1)).toBe(1000);
     });
 
     it("assigns increasing room ids", async () => {
@@ -331,7 +257,7 @@ describe("starting a hand", () => {
             const second = await as(1, "start", { payload: { bet_amount: 10 } });
             expect(second.status).toBe(409);
             expect(second.json.error).toBe("Finish your current hand first");
-            expect(store.games).toHaveLength(1);
+            expect(await storedGames()).toHaveLength(1);
         });
 
         it("the open hand can still be loaded and played", async () => {
@@ -349,7 +275,7 @@ describe("starting a hand", () => {
             await as(1, "stand", { roomId: first.json.id });
             const second = await as(1, "start", { payload: { bet_amount: 10 } });
             expect(second.status).toBe(200);
-            expect(store.games).toHaveLength(2);
+            expect(await storedGames()).toHaveLength(2);
         });
 
         it("does not block other players", async () => {
@@ -362,7 +288,7 @@ describe("starting a hand", () => {
             seedGame(playable);
             await as(1, "start", { payload: { bet_amount: 10 } });
             await as(1, "start", { payload: { bet_amount: 10 } });
-            expect(money(1)).toBe(1000);
+            expect(await money(1)).toBe(1000);
         });
     });
 });
@@ -409,7 +335,7 @@ describe("hit", () => {
 
         expect(res.status).toBe(200);
         expect((res.json.player_cards as { cards: unknown[] }).cards).toHaveLength(3);
-        expect(store.games[0].player_cards).toBe(3);
+        expect((await storedGames())[0].player_cards).toBe(3);
     });
 
     it("needs a real room id", async () => {
@@ -424,7 +350,7 @@ describe("hit", () => {
         const start = await as(1, "start", { payload: { bet_amount: 10 } });
         const res = await as(2, "hit", { roomId: start.json.id });
         expect(res.json.error).toBe("Invalid signature");  // This should be Invalid signature, not Game not found
-        expect(store.games[0].player_cards).toBe(2);
+        expect((await storedGames())[0].player_cards).toBe(2);
     });
 
     it("busting settles the hand once and charges the bet", async () => {
@@ -441,12 +367,12 @@ describe("hit", () => {
 
         expect(last.json.over).toBe(true);
         expect(last.json.status).toBe("dealer");
-        expect(money(1)).toBe(960);
-        expect(store.games[0].settled).toBe(true);
+        expect(await money(1)).toBe(960);
+        expect((await storedGames())[0].settled).toBe(true);
 
         const again = await as(1, "hit", { roomId: start.json.id });
         expect(again.json.error).toBe("Player hit failed");
-        expect(money(1)).toBe(960);
+        expect(await money(1)).toBe(960);
     });
 });
 
@@ -461,14 +387,14 @@ describe("stand and settlement", () => {
         const res = await play(standSeed("player"));
         expect(res.json.status).toBe("player");
         expect(res.json.over).toBe(true);
-        expect(money(1)).toBe(1050);
+        expect(await money(1)).toBe(1050);
         expect(res.json.money).toBe(1050);
     });
 
     it("a dealer win takes the bet", async () => {
         const res = await play(standSeed("dealer"));
         expect(res.json.status).toBe("dealer");
-        expect(money(1)).toBe(950);
+        expect(await money(1)).toBe(950);
     });
 
     it("settles only once: standing again is refused and the balance does not move", async () => {
@@ -479,8 +405,8 @@ describe("stand and settlement", () => {
         const second = await as(1, "stand", { roomId: start.json.id });
 
         expect(second.json.error).toBe("Player stand failed");
-        expect(money(1)).toBe(1050);
-        expect(store.games[0].settled).toBe(true);
+        expect(await money(1)).toBe(1050);
+        expect((await storedGames())[0].settled).toBe(true);
     });
 
     it("a settled hand loads back as over, with the same result", async () => {
@@ -497,7 +423,7 @@ describe("stand and settlement", () => {
 
     it("does not touch other players' balances", async () => {
         await play(standSeed("dealer"));
-        expect(money(2)).toBe(1000);
+        expect(await money(2)).toBe(1000);
     });
 
     // A push (equal totals) is neither a win nor a loss. Settlement used to charge anything
@@ -510,12 +436,12 @@ describe("stand and settlement", () => {
             expect(res.json.status).toBe("tie");
             expect(res.json.over).toBe(true);
             expect(res.json.money).toBe(1000);
-            expect(money(1)).toBe(1000);
+            expect(await money(1)).toBe(1000);
         });
 
         it("still settles the hand so a new one can be started", async () => {
             await play(tieSeed, 50);
-            expect(store.games[0].settled).toBe(true);
+            expect((await storedGames())[0].settled).toBe(true);
             seedGame(tieSeed);
             expect((await as(1, "start", { payload: { bet_amount: 50 } })).status).toBe(200);
         });
