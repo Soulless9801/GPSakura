@@ -1,5 +1,5 @@
 import { neon, neonConfig, NeonDbError } from '@neondatabase/serverless';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/neon-http';
 import { beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { games, players } from '../../db/schema';
@@ -104,6 +104,125 @@ describe('Neon HTTP on PGlite', () => {
     await expect(harness.reset()).rejects.toThrow('"select missing", /insert missing/');
     // The failed reset still cleared everything, so the leftover does not reach later tests.
     expect(() => { harness.assertNoPendingFailures(); }).not.toThrow();
+    await harness.reset();
+  });
+
+  const money_columns = { money: players.money };
+
+  async function seedPlayer(username: string): Promise<number> {
+    const [player] = await db.insert(players).values({ username, money: 1000 }).returning({ id: players.id });
+    return player.id;
+  }
+
+  async function readMoney(id: number): Promise<number> {
+    const [player] = await db.select(money_columns).from(players).where(eq(players.id, id));
+    return player.money;
+  }
+
+  test('reproduces a lost read-modify-write update on every run', async () => {
+    for (let iteration = 0; iteration < 5; iteration++) {
+      const id = await seedPlayer(`hold-lost-update-${String(iteration)}`);
+      async function add(amount: number) {
+        const money = await readMoney(id);
+        await db.update(players).set({ money: money + amount }).where(eq(players.id, id));
+      }
+
+      const reads = harness.hold('select "money" from "players"', { count: 2 });
+      const adds = Promise.all([add(1000), add(1000)]);
+      await reads.reached;
+      reads.release();
+      await adds;
+
+      expect(await readMoney(id)).toBe(2000);
+    }
+  });
+
+  test('preserves both concurrent increments with atomic updates', async () => {
+    const id = await seedPlayer('hold-increment');
+    const add = (amount: number) => db.update(players).set({ money: sql`${players.money} + ${amount}` })
+      .where(eq(players.id, id)).execute();
+
+    const updates = harness.hold(/^update "players"/g, { count: 2 });
+    const adds = Promise.all([add(1000), add(1000)]);
+    await updates.reached;
+    updates.release();
+    await adds;
+
+    expect(await readMoney(id)).toBe(3000);
+  });
+
+  test('allows only one concurrent conditional spend', async () => {
+    const id = await seedPlayer('hold-spend');
+    const spend = (amount: number) => db.update(players).set({ money: sql`${players.money} - ${amount}` })
+      .where(and(eq(players.id, id), gte(players.money, amount))).returning(money_columns).execute();
+
+    const updates = harness.hold('update "players"', { count: 2 });
+    const spends = Promise.all([spend(600), spend(600)]);
+    await updates.reached;
+    updates.release();
+
+    const results = await spends;
+    expect(results.map((rows) => rows.length).sort()).toEqual([0, 1]);
+    expect(results.flat()).toEqual([{ money: 400 }]);
+    expect(await readMoney(id)).toBe(400);
+  });
+
+  test('lets an unrelated query overtake a batch held by one of its statements', async () => {
+    const hold = harness.hold('select "username" from "players"');
+    const batch = db.batch([
+      db.insert(players).values({ username: 'held-batch', money: 10 }).returning(money_columns),
+      db.select({ username: players.username }).from(players),
+    ]);
+    await hold.reached;
+    expect(harness.queries).toEqual([]);
+    expect(await db.select(money_columns).from(players)).toEqual([]);
+    hold.release();
+
+    expect(await batch).toEqual([[{ money: 10 }], [{ username: 'held-batch' }]]);
+    expect(harness.queries.map(({ batch }) => batch)).toEqual([null, 0, 0]);
+  });
+
+  test('uses the first pending match and releases its requests in arrival order', async () => {
+    const first_hold = harness.hold(({ query }) => query.startsWith('update "players"'), { count: 2 });
+    const second_hold = harness.hold('update "players"');
+    const id = await seedPlayer('hold-order');
+    const update = (money: number) => db.update(players).set({ money }).where(eq(players.id, id)).execute();
+
+    const first_two = Promise.all([update(1), update(2)]);
+    await first_hold.reached;
+    const third = update(3);
+    await second_hold.reached;
+    await update(4);
+
+    first_hold.release();
+    first_hold.release();
+    await first_two;
+    second_hold.release();
+    await third;
+    await update(5);
+
+    expect(harness.queries.filter(({ query }) => query.startsWith('update')).map(({ params }) => params[0]))
+      .toEqual(['4', '1', '2', '3', '5']);
+  });
+
+  test('reset reports a hold that never reached its count and settles reached', async () => {
+    const hold = harness.hold('select "money" from "players"');
+
+    await expect(harness.reset()).rejects.toThrow('unreleased hold registrations: "select \\"money\\" from \\"players\\"" (0/1 reached)');
+    await expect(hold.reached).rejects.toThrow('released before reaching 1 matching requests');
+    expect(await db.select(money_columns).from(players)).toEqual([]);
+    await harness.reset();
+  });
+
+  test('reset reports an unreleased hold and drains its request before truncating', async () => {
+    const hold = harness.hold(/^insert into "players"/);
+    const insert = db.insert(players).values({ username: 'held-at-reset', money: 10 }).returning(money_columns).execute();
+    await hold.reached;
+
+    await expect(harness.reset()).rejects.toThrow('unreleased hold registrations: /^insert into "players"/ (1/1 reached)');
+    expect(await insert).toEqual([{ money: 10 }]);
+    expect(harness.queries).toEqual([]);
+    expect(await db.select(money_columns).from(players)).toEqual([]);
     await harness.reset();
   });
 

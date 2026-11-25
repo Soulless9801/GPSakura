@@ -37,10 +37,40 @@ export type NeonHarnessQuery = {
   readonly batch: number | null;
 };
 export type NeonHarnessMatch = string | RegExp | ((statement: QueryRequest) => boolean);
+export type Hold = {
+  /** Resolves at the requested count. Rejects if released before that count is reached. */
+  readonly reached: Promise<void>;
+  /** Releases the paused requests in arrival order and removes this hold. Safe to call again. */
+  release: () => void;
+};
 export type NeonHarnessFailure =
   | { postgres: { code: string; message: string } & Partial<Record<typeof ERROR_FIELDS[number], string>> }
   | { http: { status: number; body?: string } }
   | { network: string };
+
+type PendingHold = {
+  match: NeonHarnessMatch;
+  count: number;
+  arrived: number;
+  released: Promise<void>;
+  markReached(): void;
+  release: () => void;
+};
+
+function matchesStatement(match: NeonHarnessMatch, { query, params }: QueryRequest): boolean {
+  if (typeof match === 'string') {
+    return query.includes(match);
+  }
+  if (match instanceof RegExp) {
+    // Test from the start without changing the caller's lastIndex.
+    return new RegExp(match).test(query);
+  }
+  return match({ query, params: [...params] });
+}
+
+function matchLabel(match: NeonHarnessMatch): string {
+  return typeof match === 'string' ? JSON.stringify(match) : String(match);
+}
 
 class InjectedFailure extends Error {
   constructor(readonly failure: NeonHarnessFailure) {
@@ -190,9 +220,61 @@ export async function createNeonHarness(options: { tables?: PgTable[] } = {}) {
   const ready = createSchema(pg, options.tables);
   const query_log: NeonHarnessQuery[] = [];
   const pending: { match: NeonHarnessMatch; failure: NeonHarnessFailure }[] = [];
+  const holds = new Set<PendingHold>();
   let batch_index = 0;
   let persistent_failure: NeonHarnessFailure | undefined;
   let closing: Promise<void> | undefined;
+
+  /** Pauses matching HTTP requests before locking. A match anywhere in a batch holds the whole batch. */
+  function hold(match: NeonHarnessMatch, { count = 1 }: { count?: number } = {}): Hold {
+    if (!Number.isSafeInteger(count) || count < 1) {
+      throw new Error('Neon harness hold count must be a positive safe integer');
+    }
+    let resolve_reached!: () => void;
+    let reject_reached!: (error: Error) => void;
+    let release_requests!: () => void;
+    const reached = new Promise<void>((resolve, reject) => {
+      resolve_reached = resolve;
+      reject_reached = reject;
+    });
+    // A test can leave a registration unused without ever awaiting reached.
+    void reached.catch(() => {});
+    const released = new Promise<void>((resolve) => { release_requests = resolve; });
+    const registration: PendingHold = {
+      match, count, arrived: 0, released, markReached: resolve_reached,
+      release: () => {
+        if (!holds.delete(registration)) {
+          return;
+        }
+        if (registration.arrived < count) {
+          reject_reached(new Error(
+            `Neon harness hold ${matchLabel(match)} was released before reaching ${String(count)} matching requests`,
+          ));
+        }
+        release_requests();
+      },
+    };
+    holds.add(registration);
+    return { reached, release: registration.release };
+  }
+
+  function pauseRequest(statements: readonly QueryRequest[]): Promise<void> | undefined {
+    for (const registration of holds) {
+      if (registration.arrived < registration.count
+        && statements.some((statement) => matchesStatement(registration.match, statement))) {
+        if (++registration.arrived === registration.count) {
+          registration.markReached();
+        }
+        return registration.released;
+      }
+    }
+  }
+
+  function releaseHolds(): void {
+    for (const registration of holds) {
+      registration.release();
+    }
+  }
 
   function failNext(match: NeonHarnessMatch, failure: NeonHarnessFailure): void {
     pending.push({ match, failure });
@@ -209,19 +291,28 @@ export async function createNeonHarness(options: { tables?: PgTable[] } = {}) {
 
   function assertNoPendingFailures(): void {
     if (pending.length) {
-      const labels = pending.map(({ match }) => typeof match === 'string' ? JSON.stringify(match) : String(match));
+      const labels = pending.map(({ match }) => matchLabel(match));
       throw new Error(`Neon harness has unconsumed failNext registrations: ${labels.join(', ')}`);
     }
   }
 
   async function reset(): Promise<void> {
+    const unfinished_holds = [...holds].map(({ match, arrived, count }) =>
+      `${matchLabel(match)} (${String(arrived)}/${String(count)} reached)`,
+    );
+    releaseHolds();
+    // Let released requests queue for the lock before truncating their effects.
+    await Promise.resolve();
     await pg.runExclusive(async () => {
-      // Report a leftover failure only after a clean reset, so it fails one test, not every later one.
-      let leftover: Error | undefined;
+      // Report leftover registrations after cleanup so the next test starts clean.
+      const leftovers: string[] = [];
       try {
         assertNoPendingFailures();
       } catch (error) {
-        leftover = error instanceof Error ? error : new Error(String(error));
+        leftovers.push(error instanceof Error ? error.message : String(error));
+      }
+      if (unfinished_holds.length) {
+        leftovers.push(`Neon harness has unreleased hold registrations: ${unfinished_holds.join(', ')}`);
       }
       if (truncate !== undefined) {
         await executeStatement(pg, { query: truncate, params: [] });
@@ -229,24 +320,14 @@ export async function createNeonHarness(options: { tables?: PgTable[] } = {}) {
       clearFailures();
       query_log.length = 0;
       batch_index = 0;
-      if (leftover) {
-        throw leftover;
+      if (leftovers.length) {
+        throw new Error(leftovers.join('\n'));
       }
     });
   }
 
   function execute(statement: QueryRequest) {
-    const { query, params } = statement;
-    const index = pending.findIndex(({ match }) => {
-      if (typeof match === 'string') {
-        return query.includes(match);
-      }
-      if (match instanceof RegExp) {
-        // Test from the start without changing the caller's lastIndex.
-        return new RegExp(match).test(query);
-      }
-      return match({ query, params: [...params] });
-    });
+    const index = pending.findIndex(({ match }) => matchesStatement(match, statement));
     const failure = index === -1 ? persistent_failure : pending.splice(index, 1)[0].failure;
     if (failure) {
       throw new InjectedFailure(failure);
@@ -265,10 +346,18 @@ export async function createNeonHarness(options: { tables?: PgTable[] } = {}) {
     }
     const body = await readQueryRequest(request);
     await ready;
+    if (!closing) {
+      const paused = pauseRequest('queries' in body ? body.queries : [body]);
+      if (paused) {
+        // Waiters on the same gate queue for the database lock in arrival order.
+        await paused;
+      }
+    }
     if (closing) {
       throw new Error(`Neon harness is closed for ${request.url}`);
     }
     return executeRequest(() => pg.runExclusive(async () => {
+      // Log execution order. A batch logs all its submitted statements when it starts.
       if ('queries' in body) {
         const batch = batch_index++;
         for (const { query, params } of body.queries) {
@@ -285,6 +374,7 @@ export async function createNeonHarness(options: { tables?: PgTable[] } = {}) {
     if (!closing) {
       neonConfig.fetchFunction = previous_fetch;
       closing = pg.close().finally(() => { harness_active = false; });
+      releaseHolds();
     }
     return closing;
   }
@@ -294,7 +384,7 @@ export async function createNeonHarness(options: { tables?: PgTable[] } = {}) {
   try {
     await ready;
     const queries: readonly NeonHarnessQuery[] = query_log;
-    return { pg, drizzle: drizzle(pg), close, reset, queries, failNext, failAll, clearFailures, assertNoPendingFailures };
+    return { pg, drizzle: drizzle(pg), close, reset, queries, hold, failNext, failAll, clearFailures, assertNoPendingFailures };
   } catch (error) {
     await close();
     throw error;
