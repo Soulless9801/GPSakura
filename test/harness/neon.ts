@@ -7,9 +7,10 @@ import { PGlite, parse, protocol } from '@electric-sql/pglite';
 import { neonConfig } from '@neondatabase/serverless';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import { drizzle } from 'drizzle-orm/pglite';
+import { TEST_DATABASE_URL } from './env';
 import { createSchema, truncateSchemaSQL } from './schema';
 
-export const TEST_DATABASE_URL = 'postgresql://harness:harness@neon.harness.local/neondb';
+export { TEST_DATABASE_URL } from './env';
 
 const SQL_ENDPOINTS = new Set(['https://api.harness.local/sql', 'https://apiauth.harness.local/sql']);
 const ERROR_FIELDS = [
