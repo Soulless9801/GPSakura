@@ -12,6 +12,20 @@ npm test           # watch mode
 npm run coverage   # tests + coverage, enforces the floors in vitest.config.ts
 ```
 
+Database tests run the real Neon driver against an in-process Postgres
+([PGlite](https://github.com/electric-sql/pglite)) through `test/harness/neon.ts`. They
+need no network or database account. In a test file:
+
+```ts
+const harness = await createNeonHarness();       // beforeAll: Postgres with db/schema.ts tables
+await harness.reset();                           // beforeEach: empty tables, ids from 1
+await harness.drizzle.insert(players).values(…); // seed or read state directly
+harness.failNext('insert', { network: 'offline' }); // make the next matching query fail
+const hold = harness.hold('select', { count: 2 });  // pause two callers at a query…
+await hold.reached; hold.release();                 // …then let them race
+await harness.close();                           // afterAll
+```
+
 ## Credits
 
 ### Core Framework
@@ -50,6 +64,7 @@ npm run coverage   # tests + coverage, enforces the floors in vitest.config.ts
 ### Tools
 
 - [ESLint](https://github.com/eslint/eslint)
+- [PGlite](https://github.com/electric-sql/pglite)
 - [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react)
 
 All third-party software are used in accordance with their respective licenses as listed on project websites or repositories.
