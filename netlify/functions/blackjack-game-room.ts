@@ -13,7 +13,7 @@ import { games, players } from "../../db/schema";
 
 import * as BJGame from "../../src/blackjack/core/game";
 
-import { errorJSON, successJSON } from './data/json.ts';
+import { errorJSON, errorMessage, successJSON } from './data/json.ts';
 
 const sql = neon(process.env.NEON_DATABASE_URL ?? "");
 
@@ -299,7 +299,6 @@ export default async function handler(request: Request): Promise<Response> {
         return errorJSON(`blackjack-game-room: Invalid action ${action}`, 400);
 
     } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return errorJSON(`blackjack-game-room: Internal server error ${message}`, 500);
+        return errorJSON(`blackjack-game-room: Internal server error ${errorMessage(error)}`, 500);
     }
 }

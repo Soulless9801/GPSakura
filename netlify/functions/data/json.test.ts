@@ -1,6 +1,7 @@
+import { DrizzleQueryError } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
-import { errorJSON, successJSON } from "./json";
+import { errorJSON, errorMessage, successJSON } from "./json";
 
 describe("successJSON", () => {
     it("is a 200 JSON response carrying the payload", async () => {
@@ -27,5 +28,17 @@ describe("errorJSON", () => {
     it("honours an explicit status code", () => {
         expect(errorJSON("denied", 403).status).toBe(403);
         expect(errorJSON("boom", 500).status).toBe(500);
+    });
+});
+
+describe("errorMessage", () => {
+    it("reports the database error a failed drizzle query wraps, not the query", () => {
+        const wrapped = new DrizzleQueryError('insert into "players" values ($1)', ["secret"], new Error("connection refused"));
+        expect(errorMessage(wrapped)).toBe("connection refused");
+    });
+
+    it("reports a plain error's message and stringifies anything else", () => {
+        expect(errorMessage(new Error("db down"))).toBe("db down");
+        expect(errorMessage("offline")).toBe("offline");
     });
 });

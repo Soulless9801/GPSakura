@@ -6,7 +6,7 @@ import { drizzle } from "drizzle-orm/neon-http";
 import { neon } from "@neondatabase/serverless";
 import { players } from "../../db/schema.ts";
 
-import { errorJSON, successJSON } from './data/json.ts';
+import { errorJSON, errorMessage, successJSON } from './data/json.ts';
 import { sign } from './create-session';
 import { toUsername } from './data/guards';
 
@@ -53,7 +53,6 @@ export default async function handler(request: Request): Promise<Response> {
         });
         
     } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return errorJSON(`neon-create-user: Internal server error ${message}`, 500);
+        return errorJSON(`neon-create-user: Internal server error ${errorMessage(error)}`, 500);
     }
 }
