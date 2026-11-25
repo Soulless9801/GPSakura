@@ -128,10 +128,111 @@ describe('Neon HTTP on PGlite', () => {
     }
   });
 
-  test('rejects HTTP batches and multiple statements in one query', async () => {
-    await expect(db.$client.transaction([db.$client`select 1`]))
-      .rejects.toThrow(/expects one SQL statement/);
-    await expect(db.$client.query('select 1; select 2')).rejects.toMatchObject({ code: '42601' });
+  test('returns one full Neon result per batch statement and commits both inserts', async () => {
+    const client = db.$client;
+    const usernames = ['neon-batch-a', 'neon-batch-b'];
+    const results = await client.transaction([
+      client`insert into players (username, money) values (${usernames[0]}, ${1.5}) returning username`,
+      client`insert into players (username, money) values (${usernames[1]}, ${2.5}) returning username`,
+      client`select username, money from players where username = any(${usernames}::text[]) order by username`,
+    ], { fullResults: true, arrayMode: true });
+
+    expect(results).toHaveLength(3);
+    expect(results).toMatchObject([
+      { command: 'INSERT', rowCount: 1, rowAsArray: true, rows: [[usernames[0]]] },
+      { command: 'INSERT', rowCount: 1, rowAsArray: true, rows: [[usernames[1]]] },
+      { command: 'SELECT', rowCount: 2, rowAsArray: true, rows: [[usernames[0], 1.5], [usernames[1], 2.5]] },
+    ]);
+    expect(results[2].fields).toMatchObject([
+      { name: 'username', dataTypeID: 25, format: 'text' },
+      { name: 'money', dataTypeID: 701, format: 'text' },
+    ]);
+    expect(await client`select username from players where username = any(${usernames}::text[]) order by username`)
+      .toEqual(usernames.map((username) => ({ username })));
+  });
+
+  test('maps double precision and boolean values through Drizzle batch', async () => {
+    const [player] = await harness.drizzle.insert(players).values({ username: 'drizzle-batch', money: 0 }).returning();
+    const game = { player_id: player.id, bet_amount: 4.25, player_cards: 18, dealer_cards: 17, deck_seed: 33, settled: true };
+    const returning = { bet_amount: games.bet_amount, settled: games.settled };
+    const select_games = () => db.select(returning).from(games).where(eq(games.player_id, player.id)).orderBy(asc(games.id));
+    const first = { bet_amount: 4.25, settled: true };
+    const second = { bet_amount: 8.75, settled: false };
+    expect(await db.batch([
+      db.insert(games).values(game).returning(returning),
+      db.insert(games).values({ ...game, ...second }).returning(returning),
+      select_games(),
+    ])).toEqual([[first], [second], [first, second]]);
+    expect(await select_games()).toEqual([first, second]);
+  });
+
+  test('rolls back a failed batch and leaves the session usable for single queries', async () => {
+    await harness.pg.exec("create unique index harness_unique_batch_username on players (lower(username)) where lower(username) = 'rollback-batch'");
+    const client = db.$client;
+    const batch = client.transaction([
+      client`insert into players (username, money) values ('rollback-batch', 1)`,
+      client`insert into players (username, money) values ('ROLLBACK-BATCH', 2)`,
+    ]);
+    await expect(batch).rejects.toBeInstanceOf(NeonDbError);
+    await expect(batch).rejects.toMatchObject({ code: '23505', constraint: 'harness_unique_batch_username' });
+    expect(await client`select username from players where lower(username) = 'rollback-batch'`).toEqual([]);
+  });
+
+  test('applies read-only serializable batch options and rejects writes', async () => {
+    const client = db.$client;
+    const options = { isolationLevel: 'Serializable', readOnly: true, deferrable: true } as const;
+    expect(await client.transaction([
+      client`select current_setting('transaction_isolation') as isolation,
+        current_setting('transaction_read_only') as read_only,
+        current_setting('transaction_deferrable') as deferrable`,
+    ], options)).toEqual([[{ isolation: 'serializable', read_only: 'on', deferrable: 'on' }]]);
+    await expect(client.transaction([
+      client`insert into players (username, money) values ('read-only-batch', 0)`,
+    ], options)).rejects.toMatchObject({ code: '25006' });
+  });
+
+  test.each([
+    [undefined, 'read committed'],
+    ['ReadUncommitted', 'read uncommitted'],
+    ['ReadCommitted', 'read committed'],
+    ['RepeatableRead', 'repeatable read'],
+  ] as const)('applies batch isolation %s and explicit false flags', async (isolationLevel, isolation) => {
+    const client = db.$client;
+    expect(await client.transaction([
+      client`select current_setting('transaction_isolation') as isolation,
+        current_setting('transaction_read_only') as read_only,
+        current_setting('transaction_deferrable') as deferrable`,
+    ], { isolationLevel, readOnly: false, deferrable: false }))
+      .toEqual([[{ isolation, read_only: 'off', deferrable: 'off' }]]);
+  });
+
+  test.each([
+    ['Neon-Batch-Isolation-Level', 'invalid'],
+    ['Neon-Batch-Read-Only', 'on'],
+    ['Neon-Batch-Deferrable', 'off'],
+  ])('refuses invalid batch header %s', async (header, value) => {
+    const fetch_query = neonConfig.fetchFunction as typeof fetch;
+    await expect(fetch_query('https://api.harness.local/sql', {
+      method: 'POST',
+      headers: {
+        'Neon-Connection-String': TEST_DATABASE_URL,
+        'Neon-Raw-Text-Output': 'true',
+        'Neon-Array-Mode': 'true',
+        [header]: value,
+      },
+      body: JSON.stringify({ queries: [{ query: 'select 1', params: [] }] }),
+    })).rejects.toThrow(`Neon harness refused ${header} value "${value}"`);
+  });
+
+  test('preserves the Drizzle neon-http interactive transaction error', async () => {
+    const transaction = db.transaction(async (tx) => tx.select().from(players));
+    await expect(transaction).rejects.toHaveProperty('message', 'No transactions support in neon-http driver');
+  });
+
+  test('rejects multiple statements in one query, including inside batches', async () => {
+    const client = db.$client;
+    await expect(client.query('select 1; select 2')).rejects.toMatchObject({ code: '42601' });
+    await expect(client.transaction([client.query('select 1; select 2')])).rejects.toMatchObject({ code: '42601' });
   });
 });
 
