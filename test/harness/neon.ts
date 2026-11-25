@@ -7,7 +7,7 @@ import { PGlite, parse, protocol } from '@electric-sql/pglite';
 import { neonConfig } from '@neondatabase/serverless';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import { drizzle } from 'drizzle-orm/pglite';
-import { createSchema } from './schema';
+import { createSchema, truncateSchemaSQL } from './schema';
 
 export const TEST_DATABASE_URL = 'postgresql://harness:harness@neon.harness.local/neondb';
 
@@ -30,6 +30,23 @@ let harness_active = false;
 type QueryRequest = { query: string; params: (string | null)[] };
 
 type BatchRequest = { queries: QueryRequest[]; begin: string };
+
+export type NeonHarnessQuery = {
+  readonly query: string;
+  readonly params: readonly (string | null)[];
+  readonly batch: number | null;
+};
+export type NeonHarnessMatch = string | RegExp | ((statement: QueryRequest) => boolean);
+export type NeonHarnessFailure =
+  | { postgres: { code: string; message: string } & Partial<Record<typeof ERROR_FIELDS[number], string>> }
+  | { http: { status: number; body?: string } }
+  | { network: string };
+
+class InjectedFailure extends Error {
+  constructor(readonly failure: NeonHarnessFailure) {
+    super('Injected Neon harness failure');
+  }
+}
 
 function isQueryRequest(body: unknown): body is QueryRequest {
   return typeof body === 'object' && body !== null && !('queries' in body)
@@ -121,12 +138,16 @@ async function executeStatement(pg: PGlite, { query, params }: QueryRequest) {
   };
 }
 
-async function executeBatch(pg: PGlite, { queries, begin }: BatchRequest) {
+async function executeBatch(
+  pg: PGlite,
+  { queries, begin }: BatchRequest,
+  execute: (statement: QueryRequest) => ReturnType<typeof executeStatement>,
+) {
   await executeStatement(pg, { query: begin, params: [] });
   try {
     const results = [];
     for (const query of queries) {
-      results.push(await executeStatement(pg, query));
+      results.push(await execute(query));
     }
     await executeStatement(pg, { query: 'COMMIT', params: [] });
     return { results };
@@ -136,13 +157,20 @@ async function executeBatch(pg: PGlite, { queries, begin }: BatchRequest) {
   }
 }
 
-async function executeRequest(pg: PGlite, request: QueryRequest | BatchRequest): Promise<Response> {
+async function executeRequest(execute: () => Promise<unknown>): Promise<Response> {
   try {
-    const result = await pg.runExclusive(async () => 'queries' in request
-      ? executeBatch(pg, request)
-      : executeStatement(pg, request));
-    return Response.json(result);
+    return Response.json(await execute());
   } catch (error) {
+    if (error instanceof InjectedFailure) {
+      const { failure } = error;
+      if ('postgres' in failure) {
+        return Response.json(failure.postgres, { status: 400 });
+      }
+      if ('http' in failure) {
+        return new Response(failure.http.body ?? null, { status: failure.http.status });
+      }
+      throw new TypeError(failure.network);
+    }
     if (!(error instanceof messages.DatabaseError)) {
       throw error;
     }
@@ -157,9 +185,74 @@ export async function createNeonHarness(options: { tables?: PgTable[] } = {}) {
   }
 
   const previous_fetch: unknown = neonConfig.fetchFunction;
+  const truncate = truncateSchemaSQL(options.tables);
   const pg = new PGlite();
   const ready = createSchema(pg, options.tables);
+  const query_log: NeonHarnessQuery[] = [];
+  const pending: { match: NeonHarnessMatch; failure: NeonHarnessFailure }[] = [];
+  let batch_index = 0;
+  let persistent_failure: NeonHarnessFailure | undefined;
   let closing: Promise<void> | undefined;
+
+  function failNext(match: NeonHarnessMatch, failure: NeonHarnessFailure): void {
+    pending.push({ match, failure });
+  }
+
+  function failAll(failure: NeonHarnessFailure): void {
+    persistent_failure = failure;
+  }
+
+  function clearFailures(): void {
+    pending.length = 0;
+    persistent_failure = undefined;
+  }
+
+  function assertNoPendingFailures(): void {
+    if (pending.length) {
+      const labels = pending.map(({ match }) => typeof match === 'string' ? JSON.stringify(match) : String(match));
+      throw new Error(`Neon harness has unconsumed failNext registrations: ${labels.join(', ')}`);
+    }
+  }
+
+  async function reset(): Promise<void> {
+    await pg.runExclusive(async () => {
+      // Report a leftover failure only after a clean reset, so it fails one test, not every later one.
+      let leftover: Error | undefined;
+      try {
+        assertNoPendingFailures();
+      } catch (error) {
+        leftover = error instanceof Error ? error : new Error(String(error));
+      }
+      if (truncate !== undefined) {
+        await executeStatement(pg, { query: truncate, params: [] });
+      }
+      clearFailures();
+      query_log.length = 0;
+      batch_index = 0;
+      if (leftover) {
+        throw leftover;
+      }
+    });
+  }
+
+  function execute(statement: QueryRequest) {
+    const { query, params } = statement;
+    const index = pending.findIndex(({ match }) => {
+      if (typeof match === 'string') {
+        return query.includes(match);
+      }
+      if (match instanceof RegExp) {
+        // Test from the start without changing the caller's lastIndex.
+        return new RegExp(match).test(query);
+      }
+      return match({ query, params: [...params] });
+    });
+    const failure = index === -1 ? persistent_failure : pending.splice(index, 1)[0].failure;
+    if (failure) {
+      throw new InjectedFailure(failure);
+    }
+    return executeStatement(pg, statement);
+  }
 
   const fetch_query: typeof fetch = async (input, init) => {
     let request: Request;
@@ -170,12 +263,22 @@ export async function createNeonHarness(options: { tables?: PgTable[] } = {}) {
       const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
       throw new Error(`Neon harness refused HTTP target ${method} ${url}`, { cause });
     }
-    const query = await readQueryRequest(request);
+    const body = await readQueryRequest(request);
     await ready;
     if (closing) {
       throw new Error(`Neon harness is closed for ${request.url}`);
     }
-    return executeRequest(pg, query);
+    return executeRequest(() => pg.runExclusive(async () => {
+      if ('queries' in body) {
+        const batch = batch_index++;
+        for (const { query, params } of body.queries) {
+          query_log.push({ query, params: [...params], batch });
+        }
+        return executeBatch(pg, body, execute);
+      }
+      query_log.push({ query: body.query, params: [...body.params], batch: null });
+      return execute(body);
+    }));
   };
 
   function close(): Promise<void> {
@@ -190,7 +293,8 @@ export async function createNeonHarness(options: { tables?: PgTable[] } = {}) {
   neonConfig.fetchFunction = fetch_query;
   try {
     await ready;
-    return { pg, drizzle: drizzle(pg), close };
+    const queries: readonly NeonHarnessQuery[] = query_log;
+    return { pg, drizzle: drizzle(pg), close, reset, queries, failNext, failAll, clearFailures, assertNoPendingFailures };
   } catch (error) {
     await close();
     throw error;

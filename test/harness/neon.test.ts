@@ -1,7 +1,7 @@
 import { neon, neonConfig, NeonDbError } from '@neondatabase/serverless';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/neon-http';
-import { beforeAll, describe, expect, test, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { games, players } from '../../db/schema';
 import { createNeonHarness, TEST_DATABASE_URL } from './neon';
 
@@ -14,6 +14,97 @@ describe('Neon HTTP on PGlite', () => {
   beforeAll(async () => {
     harness = await createNeonHarness();
     return () => harness.close();
+  });
+
+  beforeEach(() => harness.reset());
+
+  test('reset empties both tables, restarts identities, and clears the log and failAll', async () => {
+    const insert_player = () => db.insert(players).values({ username: 'reset', money: 0 }).returning();
+    const [player] = await insert_player();
+    const insert_game = () => db.insert(games).values({
+      player_id: player.id, bet_amount: 1, player_cards: 18, dealer_cards: 17, deck_seed: 1,
+    }).returning();
+    await insert_game();
+    await insert_game();
+    harness.failAll({ network: 'offline' });
+
+    await harness.reset();
+
+    expect(harness.queries).toEqual([]);
+    expect(await db.select().from(players)).toEqual([]);
+    expect(await db.select().from(games)).toEqual([]);
+    expect(await insert_player()).toMatchObject([{ id: 1 }]);
+    expect(await insert_game()).toMatchObject([{ id: 1 }]);
+  });
+
+  test('logs driver statements with text parameters and batch indices', async () => {
+    const client = db.$client;
+    const queries = harness.queries;
+    await harness.pg.exec('select 0');
+    await client`select ${5}::int`;
+    await client.transaction([client`select ${null}::text`, client`select ${'桜'}::text`]);
+    await client`select 1`;
+    await client.transaction([client`select 2`]);
+
+    expect(queries).toEqual([
+      { query: 'select $1::int', params: ['5'], batch: null },
+      { query: 'select $1::text', params: [null], batch: 0 },
+      { query: 'select $1::text', params: ['桜'], batch: 0 },
+      { query: 'select 1', params: [], batch: null },
+      { query: 'select 2', params: [], batch: 1 },
+    ]);
+  });
+
+  test('consumes overlapping one-shot failures in order and preserves Postgres diagnostics', async () => {
+    const client = db.$client;
+    const postgres = { code: '23505', message: 'injected duplicate', detail: 'injected key detail' };
+    harness.failNext('select', { postgres });
+    harness.failNext(/^select 1 as value$/g, { http: { status: 503, body: 'unavailable' } });
+    harness.failNext(({ params }) => params[0] === 'offline', { network: 'connection refused' });
+
+    const first = Promise.resolve(client`select 1 as value`);
+    await expect(first).rejects.toBeInstanceOf(NeonDbError);
+    await expect(first).rejects.toMatchObject(postgres);
+    await expect(client`select 1 as value`).rejects.toThrow('Server error (HTTP status 503): unavailable');
+    await expect(client`select ${'offline'}::text`).rejects.toThrow('Error connecting to database: TypeError: connection refused');
+    expect(await client`select 1 as value`).toEqual([{ value: 1 }]);
+    harness.assertNoPendingFailures();
+  });
+
+  test('rolls back an injected batch failure and logs the entire received batch', async () => {
+    const client = db.$client;
+    harness.failNext(({ params }) => params[0] === 'second', { http: { status: 503 } });
+    await expect(client.transaction([
+      client`insert into players (username, money) values (${'first'}, 1)`,
+      client`insert into players (username, money) values (${'second'}, 2)`,
+      client`select username from players`,
+    ])).rejects.toThrow('Server error (HTTP status 503)');
+
+    expect(harness.queries).toEqual([
+      { query: 'insert into players (username, money) values ($1, 1)', params: ['first'], batch: 0 },
+      { query: 'insert into players (username, money) values ($1, 2)', params: ['second'], batch: 0 },
+      { query: 'select username from players', params: [], batch: 0 },
+    ]);
+    expect(await client`select username from players`).toEqual([]);
+  });
+
+  test('failAll persists until clearFailures', async () => {
+    const client = db.$client;
+    harness.failAll({ network: 'offline' });
+    await expect(client`select 1`).rejects.toThrow('Error connecting to database');
+    await expect(client`select 1`).rejects.toThrow('Error connecting to database');
+    harness.clearFailures();
+    expect(await client`select 1 as value`).toEqual([{ value: 1 }]);
+  });
+
+  test('reset reports all unused one-shot failures', async () => {
+    harness.failNext('select missing', { network: 'offline' });
+    harness.failNext(/insert missing/, { network: 'offline' });
+    expect(() => { harness.assertNoPendingFailures(); }).toThrow('"select missing", /insert missing/');
+    await expect(harness.reset()).rejects.toThrow('"select missing", /insert missing/');
+    // The failed reset still cleared everything, so the leftover does not reach later tests.
+    expect(() => { harness.assertNoPendingFailures(); }).not.toThrow();
+    await harness.reset();
   });
 
   test('round-trips the schema through insert returning and preserves SQL null', async () => {

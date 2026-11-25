@@ -6,6 +6,7 @@ import type { PgTable } from 'drizzle-orm/pg-core';
 import { games, players } from '../../db/schema';
 
 const supported_types = new Set(['PgSerial', 'PgInteger', 'PgDoublePrecision', 'PgBoolean', 'PgText']);
+const default_tables = [players, games];
 
 function quoteIdentifier(name: string): string {
   return `"${name.replaceAll('"', '""')}"`;
@@ -113,6 +114,13 @@ export function schemaDDL(tables: PgTable[]): string[] {
   });
 }
 
-export async function createSchema(db: PGlite, tables: PgTable[] = [players, games]): Promise<void> {
+export async function createSchema(db: PGlite, tables: PgTable[] = default_tables): Promise<void> {
   await db.exec(schemaDDL(tables).join('\n'));
+}
+
+export function truncateSchemaSQL(tables: PgTable[] = default_tables): string | undefined {
+  if (tables.length) {
+    const names = tables.map((table) => quoteIdentifier(getTableConfig(table).name));
+    return `TRUNCATE ${names.join(', ')} RESTART IDENTITY CASCADE`;
+  }
 }
