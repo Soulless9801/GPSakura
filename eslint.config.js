@@ -154,6 +154,15 @@ export default defineConfig([
         },
     },
     {
+        files: ['test/**/*.ts'],
+        languageOptions: {
+            parserOptions: {
+                projectService: false,
+                project: './tsconfig.functions.json',
+            },
+        },
+    },
+    {
         files: [
             'db/**/*.{js,jsx,ts,tsx}',
             'netlify/**/*.{js,jsx,ts,tsx}',

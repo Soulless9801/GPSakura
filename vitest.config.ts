@@ -5,7 +5,7 @@ export default mergeConfig(viteConfig, defineConfig({
   test: {
     environment: 'node', // component tests opt in to jsdom with `// @vitest-environment jsdom`
     setupFiles: ['src/test/setup.ts'],
-    include: ['src/**/*.test.{ts,tsx}', 'netlify/**/*.test.ts'],
+    include: ['src/**/*.test.{ts,tsx}', 'netlify/**/*.test.ts', 'test/**/*.test.ts'],
     restoreMocks: true,
     unstubGlobals: true,
     unstubEnvs: true,
