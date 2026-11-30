@@ -38,7 +38,9 @@ export class Deck extends CardModule.Deck {
     }
 
     static deserialize(data: { cards: Card[], seed: number }): Deck {
-        const deck = super.deserialize({ cards: data.cards }) as Deck;
+        // The base class builds from `this.prototype`, so this is a blackjack Deck at runtime.
+        const deck = super.deserialize({ cards: data.cards });
+        if (!(deck instanceof Deck)) {throw new TypeError("Deck.deserialize did not return a blackjack Deck");}
         deck.seed = data.seed;
         return deck;
     }

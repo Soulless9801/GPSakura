@@ -2,12 +2,28 @@ import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { createFallingLeaves, MAX_LEAF_COUNT } from './FallingLeaves';
 
+type LeafMesh = THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshStandardMaterial>;
+
+function isLeafMesh(object: THREE.Object3D): object is LeafMesh {
+    return object instanceof THREE.Mesh
+        && object.geometry instanceof THREE.OctahedronGeometry
+        && object.material instanceof THREE.MeshStandardMaterial;
+}
+
+// The pool's children, checked to be the leaf meshes it creates.
+function leafMeshes(group: THREE.Group): LeafMesh[] {
+    return group.children.map((child, i) => {
+        if (!isLeafMesh(child)) {throw new TypeError(`child ${String(i)} is not a leaf mesh`);}
+        return child;
+    });
+}
+
 function setup() {
     const canopy = new THREE.Mesh();
     canopy.position.set(1, 3, 0);
     const leaves = createFallingLeaves([canopy], '#ef9fbc', () => 0.5);
     leaves.setCount(1);
-    const mesh = leaves.group.children[0] as THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshStandardMaterial>;
+    const mesh = leafMeshes(leaves.group)[0];
     return { leaves, mesh };
 }
 
@@ -66,8 +82,7 @@ describe('falling leaf particles', () => {
         const { leaves } = setup();
         leaves.setColor('#65a98b');
         leaves.setCount(MAX_LEAF_COUNT);
-        for (const child of leaves.group.children) {
-            const mesh = child as THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshStandardMaterial>;
+        for (const mesh of leafMeshes(leaves.group)) {
             expect(mesh.material.color.getHexString()).toBe('65a98b');
         }
         leaves.dispose();
@@ -76,7 +91,7 @@ describe('falling leaf particles', () => {
     it('disposes the shared geometry once and every particle material', () => {
         const { leaves, mesh } = setup();
         const geometryDispose = vi.spyOn(mesh.geometry, 'dispose');
-        const disposers = leaves.group.children.map(child => vi.spyOn((child as typeof mesh).material, 'dispose'));
+        const disposers = leafMeshes(leaves.group).map(child => vi.spyOn(child.material, 'dispose'));
         leaves.dispose();
         expect(geometryDispose).toHaveBeenCalledOnce();
         for (const dispose of disposers) {expect(dispose).toHaveBeenCalledOnce();}
@@ -94,9 +109,11 @@ describe('falling leaf particles', () => {
         expect(first.group.children[0].position.equals(other.group.children[0].position)).toBe(false);
         first.update(90);
         for (let i = 0; i < 90 * 60; i++) {second.update(1 / 60);}
+        const firstLeaves = leafMeshes(first.group);
+        const secondLeaves = leafMeshes(second.group);
         for (let i = 0; i < 10; i++) {
-            const a = first.group.children[i] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
-            const b = second.group.children[i] as typeof a;
+            const a = firstLeaves[i];
+            const b = secondLeaves[i];
             expect(a.position.distanceTo(b.position)).toBeLessThan(1e-9);
             expect(a.rotation.x).toBeCloseTo(b.rotation.x, 9);
             expect(a.rotation.y).toBeCloseTo(b.rotation.y, 9);
