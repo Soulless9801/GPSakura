@@ -488,10 +488,13 @@ export default function GameRoom({ roomId, username }: { roomId: string, usernam
 
         let cancelled : boolean = false;
         let receivedState = false;
+        let latestRevision = 0;
         const isCurrent = (): boolean => !cancelled;
         const loadInitialState = (res: string | null): void => {
             if (res && !cancelled && !receivedState) {
-                setGame(deserialize<{ game: SJGame.GameState }>(res).game);
+                const { game } = deserialize<{ game: SJGame.GameState }>(res);
+                latestRevision = game.revision;
+                setGame(game);
             }
         };
 
@@ -533,6 +536,8 @@ export default function GameRoom({ roomId, username }: { roomId: string, usernam
                     return;
                 }
                 const state = deserialize<SJGame.GameState>(rawData.game);
+                if (state.revision < latestRevision) {return;} // arrived late: a newer one is on screen
+                latestRevision = state.revision;
                 setGame(state);
                 // console.log("Updated:", state);
             });

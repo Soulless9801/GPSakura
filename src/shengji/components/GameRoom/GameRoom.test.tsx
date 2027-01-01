@@ -115,6 +115,17 @@ describe("Shengji room presence", () => {
         expect(screen.getByRole<HTMLButtonElement>("button", { name: "Play Cards" }).disabled).toBe(true);
     });
 
+    it("ignores an update older than the one on screen, and accepts a newer one", async () => {
+        await mount();
+        const disabled = (): boolean => screen.getByRole<HTMLButtonElement>("button", { name: "Play Cards" }).disabled;
+        const revision = Date.now() + 1000;
+        await emitState({ ...state(), revision, paused: true });
+        await emitState({ ...state(), revision: revision - 1, paused: false });
+        expect(disabled()).toBe(true);
+        await emitState({ ...state(), revision: revision + 1, paused: false });
+        expect(disabled()).toBe(false);
+    });
+
     it("loads the game on joining even when connection does not broadcast", async () => {
         render(<GameRoom roomId="test" username="Player" />);
         await screen.findByRole("button", { name: "Play Cards" });

@@ -23,6 +23,7 @@ type PlayerInfo = {
 }
 
 export interface GameState {
+    revision: number // goes up with every save, so a browser can tell which of two states is newer
     round: number // current round number, starting from 1
 
     players: string[]
@@ -57,7 +58,7 @@ export interface GameState {
 }
 
 // Bump this whenever the saved fields change: a game saved in another format is treated as no game.
-const FORMAT_VERSION = 2;
+const FORMAT_VERSION = 3;
 
 // A thrower whose throw is beaten gives the other team this many points.
 const THROW_PENALTY = 20;
@@ -122,6 +123,7 @@ export class Game {
         if (cardsPerPlayer(players.length, decks) < 1) {return null;} // not enough cards to go round
 
         this.state = {
+            revision: Date.now(), // starts above any earlier game in the same room
             round: 1,
 
             players,
@@ -487,6 +489,7 @@ export class Game {
 
 export function baseGame(): Game {
     const state: GameState = {
+        revision: 0,
         round: 1,
         players: [],
         decks: 1,

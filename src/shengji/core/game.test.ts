@@ -843,7 +843,7 @@ describe("serialisation", () => {
 
     it("returns null when a required part is missing", () => {
         expect(Game.deserializeGame("{}")).toBeNull();
-        expect(Game.deserializeGame(JSON.stringify({ version: 2, state: {}, hands: {}, deck: {} }))).toBeNull();
+        expect(Game.deserializeGame(JSON.stringify({ version: 3, state: {}, hands: {}, deck: {} }))).toBeNull();
     });
 
     it("throws on text that is not JSON (callers must guard)", () => {
