@@ -305,6 +305,15 @@ describe("starting a game", () => {
         expect((await send("p0", "start")).status).toBe(200);
     });
 
+    it("starts a new game over one saved in an old format", async () => {
+        await startGame();
+        const stored = JSON.parse(String(fake.kv.get(`game:${ROOM}`))) as Record<string, unknown>;
+        delete stored.version;
+        fake.kv.set(`game:${ROOM}`, JSON.stringify(stored));
+        expect((await send("p0", "state")).json.error).toBe("Game not found");
+        expect((await send("p0", "start")).status).toBe(200);
+    });
+
     it("falls back to 'unknown' for a player without a username", async () => {
         fake.ably.presence = [
             { clientId: "a", data: { team: 0 } },
@@ -369,7 +378,7 @@ describe("drawing and the kitty", () => {
         await dealt();
         const state = await savedState();
         expect(state.draw).toBe(false);
-        expect(state.dip).toBe(true);
+        expect(state.exchangingKitty).toBe(true);
     });
 
     it("`speed` also finishes the deal", async () => {
@@ -377,16 +386,16 @@ describe("drawing and the kitty", () => {
         expect((await send("p0", "speed")).json.msg).toBe("Speed draw executed");
     });
 
-    it("only the zhuang sees the kitty", async () => {
+    it("only the dealer sees the kitty", async () => {
         await dealt();
-        const zhuang = await send("p0", "dipai");
-        expect((zhuang.json.dipai as unknown[]).length).toBe(8);
-        expect((await send("p1", "dipai")).json.error).toBe("Not the zhuang");
+        const dealer = await send("p0", "kitty");
+        expect((dealer.json.kitty as unknown[]).length).toBe(8);
+        expect((await send("p1", "kitty")).json.error).toBe("Not the dealer");
     });
 
-    it("the zhuang can exchange kitty cards for hand cards", async () => {
+    it("the dealer can exchange kitty cards for hand cards", async () => {
         await dealt();
-        const kitty = (await send("p0", "dipai")).json.dipai as { suit: string; rank: number }[];
+        const kitty = (await send("p0", "kitty")).json.kitty as { suit: string; rank: number }[];
         const handCards = cardsOf(await send("p0", "hand"));
         const res = await send("p0", "exchange", {
             give: JSON.stringify(handCards.slice(0, 2)),
@@ -399,9 +408,9 @@ describe("drawing and the kitty", () => {
 
     it("rejects an unbalanced exchange", async () => {
         await dealt();
-        const kitty = (await send("p0", "dipai")).json.dipai as unknown[];
+        const kitty = (await send("p0", "kitty")).json.kitty as unknown[];
         const res = await send("p0", "exchange", { give: "[]", receive: JSON.stringify(kitty.slice(0, 1)) });
-        expect(res.json.error).toBe("Failed to exchange Dipai");
+        expect(res.json.error).toBe("Failed to exchange Kitty");
     });
 });
 
@@ -452,21 +461,21 @@ describe("trump, username and play", () => {
 
     it("play: a legal single lead goes through and returns the new hand", async () => {
         await dealt();
-        const zhuangHand = cardsOf(await send("p0", "hand"));
+        const dealerHand = cardsOf(await send("p0", "hand"));
         await send("p0", "exchange", { give: "[]", receive: "[]" });
-        const lead = zhuangHand.find((c) => c.suit !== "spades" && c.suit !== "jokers" && c.rank !== 2) ?? zhuangHand[0];
+        const lead = dealerHand.find((c) => c.suit !== "spades" && c.suit !== "jokers" && c.rank !== 2) ?? dealerHand[0];
         const res = await send("p0", "play", { play: JSON.stringify({ cards: [lead], suit: null }) });
         expect(res.status).toBe(200);
         expect(cardsOf(res)).toHaveLength(24);
     });
 
-    it("shuai: a play that is not a legal throw is refused", async () => {
+    it("throw: a play that is not a legal throw is refused", async () => {
         await dealt();
         await send("p0", "exchange", { give: "[]", receive: "[]" });
-        const res = await send("p0", "shuai", {
+        const res = await send("p0", "throw", {
             play: JSON.stringify({ cards: [{ suit: "hearts", rank: 3 }, { suit: "clubs", rank: 4 }], suit: null }),
         });
-        expect(res.json.error).toBe("Invalid shuai");
+        expect(res.json.error).toBe("Invalid throw");
     });
 
     // The payload fields used to be JSON.parse'd with no guard, so a missing or malformed value
@@ -502,12 +511,12 @@ describe("trump, username and play", () => {
             expect(res.json.error).toBe("Invalid play");
         });
 
-        it.each([["not json"], [undefined], [JSON.stringify({ cards: [{ suit: "x" }] })]])("shuai: %s", async (play) => {
+        it.each([["not json"], [undefined], [JSON.stringify({ cards: [{ suit: "x" }] })]])("throw: %s", async (play) => {
             await dealt();
             await send("p0", "exchange", { give: "[]", receive: "[]" });
-            const res = await send("p0", "shuai", play === undefined ? {} : { play });
+            const res = await send("p0", "throw", play === undefined ? {} : { play });
             expect(res.status).toBe(400);
-            expect(res.json.error).toBe("Invalid shuai");
+            expect(res.json.error).toBe("Invalid throw");
         });
 
         it.each([
@@ -533,7 +542,7 @@ describe("trump, username and play", () => {
             await dealt();
             const res = await send("p0", "exchange", payload);
             expect(res.status).toBe(400);
-            expect(res.json.error).toBe("Failed to exchange Dipai");
+            expect(res.json.error).toBe("Failed to exchange Kitty");
         });
 
         it("a rejected payload changes nothing: the game is not saved or published", async () => {
@@ -548,7 +557,7 @@ describe("trump, username and play", () => {
 
         it("never answers any of them with a 500", async () => {
             await dealt();
-            for (const action of ["play", "shuai", "trump", "exchange"]) {
+            for (const action of ["play", "throw", "trump", "exchange"]) {
                 for (const value of ["", "null", "[]", "{}", "{\"cards\":null}", "\"x\"", "12", "{"]) {
                     const res = await send("p0", action, { play: value, trump: value, give: value, receive: value });
                     expect(res.status, `${action} ${value}`).toBeLessThan(500);
@@ -621,7 +630,7 @@ describe("pausing", () => {
 
     it("blocks game actions with 423 while paused", async () => {
         await paused();
-        for (const action of ["draw", "play", "trump", "exchange", "dipai", "start", "speed_draw"]) {
+        for (const action of ["draw", "play", "trump", "exchange", "kitty", "start", "speed_draw"]) {
             const res = await send("p0", action, {});
             expect(res.status, action).toBe(423);
         }

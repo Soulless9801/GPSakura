@@ -83,9 +83,9 @@ describe("genTestCase", () => {
 
     it("the information blocks describe the same cards as the plays", () => {
         const t = at(1_650_000_000_000);
-        expect(t.ihand.struct.cards.length).toBeGreaterThan(0);
+        expect(t.ihand.groups.cards.length).toBeGreaterThan(0);
         let total = 0;
-        for (const n of t.ilead.struct.count) {total += n;}
+        for (const n of t.ilead.groups.count) {total += n;}
         expect(total).toBeGreaterThan(0);
     });
 });

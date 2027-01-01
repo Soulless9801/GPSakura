@@ -296,17 +296,17 @@ export default async function handler(request: Request): Promise<Response> {
             return successJSON({});
         }
 
-        if (action === "dipai") {
+        if (action === "kitty") {
 
             if (!clientId) {return errorJSON("Missing clientId");}
 
             const game = currentGame;
             if (!(game instanceof SJGame.Game)) {return errorJSON("Game not found");}
 
-            const res : SJCore.Card[] | null = game.getDipai(clientId);
+            const res : SJCore.Card[] | null = game.getKitty(clientId);
 
-            if (!res) {return errorJSON("Not the zhuang");}
-            return successJSON({ dipai: res });
+            if (!res) {return errorJSON("Not the dealer");}
+            return successJSON({ kitty: res });
         }
 
         if (action === "exchange") {
@@ -318,11 +318,11 @@ export default async function handler(request: Request): Promise<Response> {
 
             const give : SJCore.Card[] | null = toCards(parseJsonField(payload.give));
             const receive : SJCore.Card[] | null = toCards(parseJsonField(payload.receive));
-            if (!give || !receive) {return errorJSON("Failed to exchange Dipai");}
+            if (!give || !receive) {return errorJSON("Failed to exchange Kitty");}
 
-            // console.log(`Client ${clientId} wants to exchange dipai. Give: ${serialize(give)}, Receive: ${serialize(receive)}`);
+            // console.log(`Client ${clientId} wants to exchange kitty. Give: ${serialize(give)}, Receive: ${serialize(receive)}`);
 
-            if (!game.exchangeDipai(clientId, give, receive)) {return errorJSON("Failed to exchange Dipai");}
+            if (!game.exchangeKitty(clientId, give, receive)) {return errorJSON("Failed to exchange Kitty");}
 
             await savePublish(game);
 
@@ -346,7 +346,7 @@ export default async function handler(request: Request): Promise<Response> {
             return successJSON({ hand });
         }
 
-        if (action === "shuai") { // ACTION: GAMBLE
+        if (action === "throw") { // ACTION: THROW
 
             if (!clientId) {return errorJSON("Missing clientId");}
 
@@ -354,7 +354,7 @@ export default async function handler(request: Request): Promise<Response> {
             if (!(game instanceof SJGame.Game)) {return errorJSON("Game not found");}
             
             const play : SJCore.Play | null = toPlay(parseJsonField(payload.play));
-            if (!play || !game.tryShuai(clientId, play)) {return errorJSON("Invalid shuai");}
+            if (!play || !game.tryThrow(clientId, play)) {return errorJSON("Invalid throw");}
 
             await savePublish(game);
 

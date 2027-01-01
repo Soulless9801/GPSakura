@@ -118,8 +118,8 @@ describe("strengthOrder", () => {
 
     it("puts every trump above every plain card", () => {
         const order = strengthOrder(TRUMP);
-        const plain = Math.max(...allCards().filter((c) => !SJComp.isMainLine(c, TRUMP)).map((c) => order.get(cardKey(c)) ?? -1));
-        const main = Math.min(...allCards().filter((c) => SJComp.isMainLine(c, TRUMP)).map((c) => order.get(cardKey(c)) ?? 99));
+        const plain = Math.max(...allCards().filter((c) => !SJComp.isTrump(c, TRUMP)).map((c) => order.get(cardKey(c)) ?? -1));
+        const main = Math.min(...allCards().filter((c) => SJComp.isTrump(c, TRUMP)).map((c) => order.get(cardKey(c)) ?? 99));
         expect(plain).toBeLessThan(main);
     });
 

@@ -44,11 +44,11 @@ export function newTable(count = 4): Table {
     return { game, players, state: game.getState() };
 }
 
-/** Draw every card, then let the zhuang keep the kitty untouched. */
+/** Draw every card, then let the dealer keep the kitty untouched. */
 export function dealAndSkipKitty(table: Table): void {
     table.game.speedDraw();
-    const zhuang = table.players[table.state.zhuang];
-    table.game.exchangeDipai(zhuang, [], []);
+    const dealer = table.players[table.state.dealer];
+    table.game.exchangeKitty(dealer, [], []);
 }
 
 /**
@@ -58,17 +58,17 @@ export function dealAndSkipKitty(table: Table): void {
 export function craft(options: {
     players?: number;
     hands: Record<string, Card[]>;
-    dipai?: Card[];
+    kitty?: Card[];
     overrides?: Partial<GameState>;
 }): Table {
     const base = baseGame();
     const players = playerNames(options.players ?? 4);
     base.initializeGame(players, players);
     const state = base.getState();
-    Object.assign(state, { draw: false, dip: false, trump: { suit: "spades", rank: 2 } }, options.overrides);
+    Object.assign(state, { draw: false, exchangingKitty: false, trump: { suit: "spades", rank: 2 } }, options.overrides);
 
     const hands = new Map<string, Hand>(players.map((p) => [p, buildHand(options.hands[p] ?? [])]));
-    const game = new Game(state, hands, new Deck(0, 1), options.dipai ?? []);
+    const game = new Game(state, hands, new Deck(0, 1), options.kitty ?? []);
     return { game, players, state };
 }
 
@@ -92,9 +92,9 @@ export function playRound(table: Table, rng: RNG, limit = 400): RoundLog {
         if (!hand) {throw new Error(`no hand for ${player}`);}
 
         const cards = handToCards(hand, state.trump);
-        const leading = state.turn === state.chu;
-        const leadPlay = state.info.get(players[state.lead])?.play;
-        const moves = legalMoves(cards, leading ? null : (leadPlay?.cards ?? null), state.trump);
+        const leading = state.turn === state.leader;
+        const winningPlay = state.info.get(players[state.winner])?.play;
+        const moves = legalMoves(cards, leading ? null : (winningPlay?.cards ?? null), state.trump);
         if (moves.length === 0) {
             log.rejected++;
             break;

@@ -47,18 +47,18 @@ describe("initializeGame", () => {
         const { state, players } = newTable(4);
         expect(state).toMatchObject({
             round: 1,
-            atk: 0,
+            attackers: 0,
             draw: true,
-            dip: false,
+            exchangingKitty: false,
             over: false,
             paused: false,
-            declare: 0,
-            zhuang: 0,
+            declaredCopies: 0,
+            dealer: 0,
             turn: 0,
             score: 0,
             points: 0,
-            count: 0,
-            alt: 2,
+            cardsLeft: 0,
+            otherRank: 2,
         });
         expect(state.trump).toEqual({ suit: null, rank: 2 });
         expect(state.discard).toEqual([]);
@@ -119,7 +119,7 @@ describe("drawing", () => {
         const { game, state } = newTable();
         for (const p of ["p0", "p1", "p2", "p3"]) {game.drawCard(p);}
         expect(state.turn).toBe(0);
-        expect(state.count).toBe(1);
+        expect(state.cardsLeft).toBe(1);
     });
 
     it("hands out 25 cards each and closes the draw with the kitty left over", () => {
@@ -127,10 +127,10 @@ describe("drawing", () => {
         expect(game.speedDraw()).toBe(true);
 
         expect(state.draw).toBe(false);
-        expect(state.dip).toBe(true);
-        expect(state.count).toBe(25);
+        expect(state.exchangingKitty).toBe(true);
+        expect(state.cardsLeft).toBe(25);
         for (const p of players) {expect(handToCards(game.getHand(p) ?? buildHand([]), null)).toHaveLength(25);}
-        expect(game.getDipai(players[state.zhuang])).toHaveLength(8);
+        expect(game.getKitty(players[state.dealer])).toHaveLength(8);
         expect(game.getDeck().draw()).toBeNull();
     });
 
@@ -138,20 +138,20 @@ describe("drawing", () => {
         for (const [n, kitty] of [[2, 4], [4, 8], [6, 12], [8, 16]] as const) {
             const { game, state, players } = newTable(n);
             game.speedDraw();
-            expect(game.getDipai(players[state.zhuang])).toHaveLength(kitty);
+            expect(game.getKitty(players[state.dealer])).toHaveLength(kitty);
         }
     });
 
-    it("finishDraw hands the lead to the zhuang and the attack to the other side", () => {
+    it("finishDraw hands the lead to the dealer and the attack to the other side", () => {
         const { game, state } = newTable();
-        state.zhuang = 1;
+        state.dealer = 1;
         state.turn = 1;
         game.speedDraw();
         expect(state.turn).toBe(1);
-        expect(state.chu).toBe(1);
-        expect(state.lead).toBe(1);
-        expect(state.atk).toBe(0); // zhuang is seat 1 (team 1), so team 0 attacks
-        expect(state.declare).toBe(0);
+        expect(state.leader).toBe(1);
+        expect(state.winner).toBe(1);
+        expect(state.attackers).toBe(0); // dealer is seat 1 (team 1), so team 0 attacks
+        expect(state.declaredCopies).toBe(0);
     });
 
     it("speedDraw is refused outside the draw phase and after the game ends", () => {
@@ -171,7 +171,7 @@ describe("drawing", () => {
         table.game.speedDraw();
         const all = [
             ...cardsHeld(table),
-            ...(table.game.getDipai(table.players[table.state.zhuang]) ?? []),
+            ...(table.game.getKitty(table.players[table.state.dealer]) ?? []),
         ];
         const counts = tally(all);
         expect(all).toHaveLength(108);
@@ -182,10 +182,10 @@ describe("drawing", () => {
     it("deals 25 each when the first draw starts from a non-zero seat", () => {
         const table = newTable();
         table.state.round = 2;
-        table.state.zhuang = 2;
+        table.state.dealer = 2;
         table.state.turn = 2;
         table.game.speedDraw();
-        expect(table.state.count).toBe(25);
+        expect(table.state.cardsLeft).toBe(25);
         expect(handToCards(table.game.getHand("p2") ?? buildHand([]), null)).toHaveLength(25);
     });
 });
@@ -206,22 +206,22 @@ describe("callTrump", () => {
         give("p2", [H(2)]);
         expect(table.game.callTrump("p2", { suit: "hearts", rank: 2 })).toBe(true);
         expect(table.state.trump.suit).toBe("hearts");
-        expect(table.state.whodec).toBe(2);
-        expect(table.state.declare).toBe(1);
+        expect(table.state.declarer).toBe(2);
+        expect(table.state.declaredCopies).toBe(1);
     });
 
-    it("in round 1 the declarer becomes the zhuang", () => {
+    it("in round 1 the declarer becomes the dealer", () => {
         give("p3", [H(2)]);
         table.game.callTrump("p3", { suit: "hearts", rank: 2 });
-        expect(table.state.zhuang).toBe(3);
+        expect(table.state.dealer).toBe(3);
     });
 
-    it("in later rounds the zhuang does not move", () => {
+    it("in later rounds the dealer does not move", () => {
         table.state.round = 2;
-        table.state.zhuang = 1;
+        table.state.dealer = 1;
         give("p3", [H(2)]);
         table.game.callTrump("p3", { suit: "hearts", rank: 2 });
-        expect(table.state.zhuang).toBe(1);
+        expect(table.state.dealer).toBe(1);
     });
 
     it("a card you do not hold cannot be declared", () => {
@@ -243,7 +243,7 @@ describe("callTrump", () => {
         expect(table.game.callTrump("p1", { suit: "clubs", rank: 2 })).toBe(true);
         expect(table.game.callTrump("p2", { suit: "spades", rank: 2 })).toBe(false);
         expect(table.state.trump.suit).toBe("clubs");
-        expect(table.state.declare).toBe(2);
+        expect(table.state.declaredCopies).toBe(2);
     });
 
     it("an equal-sized declaration does not override", () => {
@@ -277,7 +277,7 @@ describe("callTrump", () => {
             give("p0", [SJ, SJ]);
             expect(table.game.callTrump("p0", { suit: "jokers", rank: 2 })).toBe(true);
             expect(table.state.trump.suit).toBe("jokers");
-            expect(table.state.declare).toBe(2);
+            expect(table.state.declaredCopies).toBe(2);
         });
 
         it("one of each joker also declares", () => {
@@ -307,57 +307,57 @@ describe("callTrump", () => {
             expect(six.game.callTrump("p0", { suit: "jokers", rank: 2 })).toBe(false);
             six.game.getHand("p0")?.addCard(SJ);
             expect(six.game.callTrump("p0", { suit: "jokers", rank: 2 })).toBe(true);
-            expect(six.state.declare).toBe(3);
+            expect(six.state.declaredCopies).toBe(3);
         });
     });
 });
 
 describe("declaring in a later round", () => {
     it("a suit can be declared again after the previous round's suit was cleared", () => {
-        const table = craft({ hands: {}, overrides: { draw: true, round: 2, zhuang: 1, trump: { suit: null, rank: 3 } } });
+        const table = craft({ hands: {}, overrides: { draw: true, round: 2, dealer: 1, trump: { suit: null, rank: 3 } } });
         table.game.getHand("p0")?.addCard(H(3));
         expect(table.game.callTrump("p0", { suit: "hearts", rank: 3 })).toBe(true);
         expect(table.state.trump.suit).toBe("hearts");
-        expect(table.state.zhuang).toBe(1); // the zhuang only moves by declaring in round 1
+        expect(table.state.dealer).toBe(1); // the dealer only moves by declaring in round 1
     });
 });
 
-describe("exchangeDipai", () => {
+describe("exchangeKitty", () => {
     function atKitty(): Table {
         const table = newTable();
         table.game.speedDraw();
         return table;
     }
 
-    it("lets the zhuang swap cards with the kitty, once", () => {
+    it("lets the dealer swap cards with the kitty, once", () => {
         const table = atKitty();
-        const zhuang = table.players[table.state.zhuang];
-        const hand = table.game.getHand(zhuang);
-        const kitty = table.game.getDipai(zhuang) ?? [];
+        const dealer = table.players[table.state.dealer];
+        const hand = table.game.getHand(dealer);
+        const kitty = table.game.getKitty(dealer) ?? [];
         const give = handToCards(hand ?? buildHand([]), null).slice(0, 2);
         const take = kitty.slice(0, 2);
 
-        expect(table.game.exchangeDipai(zhuang, give, take)).toBe(true);
+        expect(table.game.exchangeKitty(dealer, give, take)).toBe(true);
 
-        expect(table.state.dip).toBe(false);
+        expect(table.state.exchangingKitty).toBe(false);
         const after = handToCards(hand ?? buildHand([]), null);
         expect(after).toHaveLength(25);
-        expect(table.game.getDipai(zhuang)).toHaveLength(8);
-        expect(table.game.exchangeDipai(zhuang, [], [])).toBe(false); // already done
+        expect(table.game.getKitty(dealer)).toHaveLength(8);
+        expect(table.game.exchangeKitty(dealer, [], [])).toBe(false); // already done
     });
 
     it("moves the exact cards in each direction", () => {
         const table = atKitty();
-        const zhuang = table.players[table.state.zhuang];
-        const handBefore = tally(handToCards(table.game.getHand(zhuang) ?? buildHand([]), null));
-        const kittyBefore = tally(table.game.getDipai(zhuang) ?? []);
-        const give = handToCards(table.game.getHand(zhuang) ?? buildHand([]), null).slice(0, 3);
-        const take = (table.game.getDipai(zhuang) ?? []).slice(0, 3);
+        const dealer = table.players[table.state.dealer];
+        const handBefore = tally(handToCards(table.game.getHand(dealer) ?? buildHand([]), null));
+        const kittyBefore = tally(table.game.getKitty(dealer) ?? []);
+        const give = handToCards(table.game.getHand(dealer) ?? buildHand([]), null).slice(0, 3);
+        const take = (table.game.getKitty(dealer) ?? []).slice(0, 3);
 
-        table.game.exchangeDipai(zhuang, give, take);
+        table.game.exchangeKitty(dealer, give, take);
 
-        const handAfter = tally(handToCards(table.game.getHand(zhuang) ?? buildHand([]), null));
-        const kittyAfter = tally(table.game.getDipai(zhuang) ?? []);
+        const handAfter = tally(handToCards(table.game.getHand(dealer) ?? buildHand([]), null));
+        const kittyAfter = tally(table.game.getKitty(dealer) ?? []);
         for (const c of give) {
             handBefore.set(cardKey(c), (handBefore.get(cardKey(c)) ?? 0) - 1);
             kittyBefore.set(cardKey(c), (kittyBefore.get(cardKey(c)) ?? 0) + 1);
@@ -374,47 +374,47 @@ describe("exchangeDipai", () => {
 
     it("must give and take the same number of cards", () => {
         const table = atKitty();
-        const zhuang = table.players[table.state.zhuang];
-        const kitty = table.game.getDipai(zhuang) ?? [];
-        const give = handToCards(table.game.getHand(zhuang) ?? buildHand([]), null).slice(0, 1);
-        expect(table.game.exchangeDipai(zhuang, give, kitty.slice(0, 2))).toBe(false);
-        expect(table.state.dip).toBe(true);
+        const dealer = table.players[table.state.dealer];
+        const kitty = table.game.getKitty(dealer) ?? [];
+        const give = handToCards(table.game.getHand(dealer) ?? buildHand([]), null).slice(0, 1);
+        expect(table.game.exchangeKitty(dealer, give, kitty.slice(0, 2))).toBe(false);
+        expect(table.state.exchangingKitty).toBe(true);
     });
 
     it("cannot give a card that is not in hand", () => {
         const table = atKitty();
-        const zhuang = table.players[table.state.zhuang];
-        const hand = table.game.getHand(zhuang);
+        const dealer = table.players[table.state.dealer];
+        const hand = table.game.getHand(dealer);
         const missing = [...Array.from({ length: 13 }, (_, i) => H(i + 2))].find((c) => (hand?.countCard(c) ?? 0) === 0);
-        const kitty = table.game.getDipai(zhuang) ?? [];
+        const kitty = table.game.getKitty(dealer) ?? [];
         if (!missing) {return;}
-        expect(table.game.exchangeDipai(zhuang, [missing], kitty.slice(0, 1))).toBe(false);
+        expect(table.game.exchangeKitty(dealer, [missing], kitty.slice(0, 1))).toBe(false);
     });
 
     it("cannot take a card that is not in the kitty", () => {
         const table = atKitty();
-        const zhuang = table.players[table.state.zhuang];
-        const kitty = table.game.getDipai(zhuang) ?? [];
+        const dealer = table.players[table.state.dealer];
+        const kitty = table.game.getKitty(dealer) ?? [];
         const absent = [...Array.from({ length: 13 }, (_, i) => C(i + 2))].find((c) => !kitty.some((k) => cardKey(k) === cardKey(c)));
-        const give = handToCards(table.game.getHand(zhuang) ?? buildHand([]), null).slice(0, 1);
+        const give = handToCards(table.game.getHand(dealer) ?? buildHand([]), null).slice(0, 1);
         if (!absent) {return;}
-        expect(table.game.exchangeDipai(zhuang, give, [absent])).toBe(false);
+        expect(table.game.exchangeKitty(dealer, give, [absent])).toBe(false);
     });
 
     it("only the player whose turn it is may exchange", () => {
         const table = atKitty();
-        expect(table.game.exchangeDipai("p1", [], [])).toBe(false);
+        expect(table.game.exchangeKitty("p1", [], [])).toBe(false);
     });
 
     it("is refused outside the kitty phase", () => {
         const table = newTable();
-        expect(table.game.exchangeDipai("p0", [], [])).toBe(false);
+        expect(table.game.exchangeKitty("p0", [], [])).toBe(false);
     });
 
-    it("only the zhuang is shown the kitty", () => {
+    it("only the dealer is shown the kitty", () => {
         const table = atKitty();
-        expect(table.game.getDipai(table.players[(table.state.zhuang + 1) % 4])).toBeNull();
-        expect(table.game.getDipai(table.players[table.state.zhuang])).not.toBeNull();
+        expect(table.game.getKitty(table.players[(table.state.dealer + 1) % 4])).toBeNull();
+        expect(table.game.getKitty(table.players[table.state.dealer])).not.toBeNull();
     });
 });
 
@@ -427,28 +427,28 @@ describe("tryPlay", () => {
     });
 
     it("refuses an empty play, a stranger and the wrong turn", () => {
-        const table = craft({ hands: { p0: [H(3)], p1: [H(4)], p2: [H(5)], p3: [H(6)] }, overrides: { count: 1 } });
+        const table = craft({ hands: { p0: [H(3)], p1: [H(4)], p2: [H(5)], p3: [H(6)] }, overrides: { cardsLeft: 1 } });
         expect(table.game.tryPlay("p0", { cards: [], suit: null })).toBe(false);
         expect(table.game.tryPlay("ghost", { cards: [H(3)], suit: null })).toBe(false);
         expect(table.game.tryPlay("p1", { cards: [H(4)], suit: null })).toBe(false);
     });
 
     it("refuses cards the player does not hold, leaving the hand intact", () => {
-        const table = craft({ hands: { p0: [H(3)], p1: [H(4)], p2: [H(5)], p3: [H(6)] }, overrides: { count: 1 } });
+        const table = craft({ hands: { p0: [H(3)], p1: [H(4)], p2: [H(5)], p3: [H(6)] }, overrides: { cardsLeft: 1 } });
         expect(table.game.tryPlay("p0", { cards: [H(9)], suit: null })).toBe(false);
         expect(table.game.getHand("p0")?.countCard(H(3))).toBe(1);
         expect(table.state.turn).toBe(0);
     });
 
     it("an illegal lead changes nothing: the turn and points stay put", () => {
-        const table = craft({ hands: { p0: [H(3), H(4)], p1: [], p2: [], p3: [] }, overrides: { count: 2 } });
+        const table = craft({ hands: { p0: [H(3), H(4)], p1: [], p2: [], p3: [] }, overrides: { cardsLeft: 2 } });
         table.game.tryPlay("p0", { cards: [H(3), H(4)], suit: null }); // two singles: not a legal lead
         expect(table.state.turn).toBe(0);
         expect(table.state.points).toBe(0);
     });
 
     it("removes played cards from the hand and passes the turn", () => {
-        const table = craft({ hands: { p0: [H(3), H(4)], p1: [H(5)], p2: [H(6)], p3: [H(7)] }, overrides: { count: 2 } });
+        const table = craft({ hands: { p0: [H(3), H(4)], p1: [H(5)], p2: [H(6)], p3: [H(7)] }, overrides: { cardsLeft: 2 } });
         expect(table.game.tryPlay("p0", { cards: [H(3)], suit: null })).toBe(true);
         expect(table.game.getHand("p0")?.countCard(H(3))).toBe(0);
         expect(table.state.turn).toBe(1);
@@ -456,33 +456,33 @@ describe("tryPlay", () => {
     });
 
     it("enforces following suit", () => {
-        const table = craft({ hands: { p0: [H(3)], p1: [H(5), C(14)], p2: [], p3: [] }, overrides: { count: 1 } });
+        const table = craft({ hands: { p0: [H(3)], p1: [H(5), C(14)], p2: [], p3: [] }, overrides: { cardsLeft: 1 } });
         table.game.tryPlay("p0", { cards: [H(3)], suit: null });
         expect(table.game.tryPlay("p1", { cards: [C(14)], suit: null })).toBe(false);
         expect(table.game.tryPlay("p1", { cards: [H(5)], suit: null })).toBe(true);
     });
 
     it("tracks the current winner as plays come in", () => {
-        const table = craft({ hands: { p0: [H(3)], p1: [H(14)], p2: [H(4)], p3: [H(5)] }, overrides: { count: 1 } });
+        const table = craft({ hands: { p0: [H(3)], p1: [H(14)], p2: [H(4)], p3: [H(5)] }, overrides: { cardsLeft: 1 } });
         table.game.tryPlay("p0", { cards: [H(3)], suit: null });
-        expect(table.state.lead).toBe(0);
+        expect(table.state.winner).toBe(0);
         table.game.tryPlay("p1", { cards: [H(14)], suit: null });
-        expect(table.state.lead).toBe(1);
+        expect(table.state.winner).toBe(1);
         table.game.tryPlay("p2", { cards: [H(4)], suit: null });
-        expect(table.state.lead).toBe(1);
+        expect(table.state.winner).toBe(1);
     });
 
     it("a trump ruffs a plain lead from a void seat", () => {
-        const table = craft({ hands: { p0: [H(14)], p1: [S(3)], p2: [H(4)], p3: [H(5)] }, overrides: { count: 1 } });
+        const table = craft({ hands: { p0: [H(14)], p1: [S(3)], p2: [H(4)], p3: [H(5)] }, overrides: { cardsLeft: 1 } });
         table.game.tryPlay("p0", { cards: [H(14)], suit: null });
         table.game.tryPlay("p1", { cards: [S(3)], suit: null });
-        expect(table.state.lead).toBe(1);
+        expect(table.state.winner).toBe(1);
     });
 
     it("accumulates the points of every card in the trick, then clears them", () => {
         const table = craft({
             hands: { p0: [H(5), C(3)], p1: [H(10), C(3)], p2: [H(13), C(3)], p3: [H(3), C(3)] },
-            overrides: { count: 2 },
+            overrides: { cardsLeft: 2 },
         });
         table.game.tryPlay("p0", { cards: [H(5)], suit: null });
         table.game.tryPlay("p1", { cards: [H(10)], suit: null });
@@ -494,7 +494,7 @@ describe("tryPlay", () => {
 });
 
 describe("trick resolution", () => {
-    // Team of seat i is i % 2; with zhuang 0 the attackers are team 1 (seats 1 and 3).
+    // Team of seat i is i % 2; with dealer 0 the attackers are team 1 (seats 1 and 3).
     function trick(winnerSeat: 0 | 1 | 2 | 3): Table {
         const plays = [H(3), H(3), H(3), H(3)];
         plays[winnerSeat] = H(14);
@@ -504,7 +504,7 @@ describe("trick resolution", () => {
             p2: [plays[2], H(10)],
             p3: [plays[3], H(13)],
         };
-        const table = craft({ hands, overrides: { count: 2, atk: 1 } });
+        const table = craft({ hands, overrides: { cardsLeft: 2, attackers: 1 } });
         for (const [i, p] of table.players.entries()) {
             table.game.tryPlay(p, { cards: [plays[i]], suit: null });
         }
@@ -514,16 +514,16 @@ describe("trick resolution", () => {
     it("the winner of a trick leads the next one", () => {
         for (const seat of [0, 1, 2, 3] as const) {
             const table = trick(seat);
-            expect(table.state.chu).toBe(seat);
+            expect(table.state.leader).toBe(seat);
             expect(table.state.turn).toBe(seat);
-            expect(table.state.lead).toBe(seat);
+            expect(table.state.winner).toBe(seat);
         }
     });
 
     it("attackers take the points when they win", () => {
         const table = craft({
             hands: { p0: [H(5)], p1: [H(14)], p2: [H(10)], p3: [H(13)] },
-            overrides: { count: 99, atk: 1 },
+            overrides: { cardsLeft: 99, attackers: 1 },
         });
         for (const p of table.players) {
             const c = table.game.getHand(p);
@@ -536,13 +536,13 @@ describe("trick resolution", () => {
     it("defenders winning a trick score nothing for the attackers", () => {
         const table = craft({
             hands: { p0: [H(14)], p1: [H(5)], p2: [H(10)], p3: [H(13)] },
-            overrides: { count: 99, atk: 1 },
+            overrides: { cardsLeft: 99, attackers: 1 },
         });
         for (const p of table.players) {
             const only = handToCards(table.game.getHand(p) ?? buildHand([]), null)[0];
             table.game.tryPlay(p, { cards: [only], suit: null });
         }
-        expect(table.state.lead).toBe(0);
+        expect(table.state.winner).toBe(0);
         expect(table.state.score).toBe(0);
     });
 
@@ -553,13 +553,13 @@ describe("trick resolution", () => {
 
     it("the trick count goes down by the size of the lead", () => {
         const table = trick(0);
-        expect(table.state.count).toBe(1);
+        expect(table.state.cardsLeft).toBe(1);
     });
 });
 
 describe("end of round scoring", () => {
     /**
-     * One trick left, one card each, trump suit spades. Seat 0 leads and the zhuang side is
+     * One trick left, one card each, trump suit spades. Seat 0 leads and the dealer side is
      * team 0, so team 1 (seats 1 and 3) attacks. The ace wins the trick: seat 1's if
      * `attackersWin`, seat 0's otherwise. The trick carries one 5 (5 points) and the kitty
      * holds a 5 and a 10 (15 points). A last trick won by the attackers is worth the kitty
@@ -570,8 +570,8 @@ describe("end of round scoring", () => {
         score: number;
         attackersWin: boolean;
         rank?: number;
-        alt?: number;
-        zhuang?: number;
+        otherRank?: number;
+        dealer?: number;
         players?: number;
     }): Table {
         const seats = options.players ?? 4;
@@ -588,14 +588,14 @@ describe("end of round scoring", () => {
         const table = craft({
             players: seats,
             hands,
-            dipai: [C(5), C(10)],
+            kitty: [C(5), C(10)],
             overrides: {
-                count: 1,
-                atk: 1,
+                cardsLeft: 1,
+                attackers: 1,
                 score: options.score,
-                zhuang: options.zhuang ?? 0,
+                dealer: options.dealer ?? 0,
                 trump: { suit: "spades", rank: (options.rank ?? 3) as 3 },
-                alt: (options.alt ?? 5) as 5,
+                otherRank: (options.otherRank ?? 5) as 5,
             },
         });
         table.players.forEach((p, i) => {
@@ -605,28 +605,28 @@ describe("end of round scoring", () => {
     }
 
     /** Land the attackers on exactly `finalScore`. */
-    function finishWith(finalScore: number, attackersWin: boolean, rank = 3, alt = 5, zhuang = 0): Table {
+    function finishWith(finalScore: number, attackersWin: boolean, rank = 3, otherRank = 5, dealer = 0): Table {
         const score = attackersWin ? finalScore - 35 : finalScore;
-        return lastTrick({ score, attackersWin, rank, alt, zhuang });
+        return lastTrick({ score, attackersWin, rank, otherRank, dealer });
     }
 
     describe("attackers reaching 80 take over", () => {
         it.each([
-            [80, 5, 3], // swap: new trump rank is the old alt (5), no bonus
+            [80, 5, 3], // swap: new trump rank is the old otherRank (5), no bonus
             [119, 5, 3],
             [120, 6, 3], // +1
             [160, 7, 3], // +2
             [200, 8, 3], // +3
-        ])("final score %d -> trump rank %d, old rank kept as alt %d", (final, rank, alt) => {
+        ])("final score %d -> trump rank %d, old rank kept as otherRank %d", (final, rank, otherRank) => {
             const table = finishWith(final, true);
             expect(table.state.trump.rank).toBe(rank);
-            expect(table.state.alt).toBe(alt);
+            expect(table.state.otherRank).toBe(otherRank);
         });
 
-        it("flips the attacking side, advances the zhuang by one seat and starts round 2", () => {
+        it("flips the attacking side, advances the dealer by one seat and starts round 2", () => {
             const table = finishWith(100, true);
-            expect(table.state.atk).toBe(0);
-            expect(table.state.zhuang).toBe(1);
+            expect(table.state.attackers).toBe(0);
+            expect(table.state.dealer).toBe(1);
             expect(table.state.round).toBe(2);
             expect(table.state.over).toBe(false);
         });
@@ -642,19 +642,19 @@ describe("end of round scoring", () => {
         ])("final score %d -> trump rank %d", (final, rank) => {
             const table = finishWith(final, false);
             expect(table.state.trump.rank).toBe(rank);
-            expect(table.state.alt).toBe(5); // unchanged: the sides do not swap
+            expect(table.state.otherRank).toBe(5); // unchanged: the sides do not swap
         });
 
-        it("keeps the attacking side and moves the zhuang two seats", () => {
+        it("keeps the attacking side and moves the dealer two seats", () => {
             const table = finishWith(60, false);
-            expect(table.state.atk).toBe(1);
-            expect(table.state.zhuang).toBe(2);
+            expect(table.state.attackers).toBe(1);
+            expect(table.state.dealer).toBe(2);
             expect(table.state.round).toBe(2);
         });
 
-        it("wraps the zhuang round the table", () => {
+        it("wraps the dealer round the table", () => {
             const table = finishWith(60, false, 3, 5, 3);
-            expect(table.state.zhuang).toBe(1);
+            expect(table.state.dealer).toBe(1);
         });
     });
 
@@ -665,15 +665,15 @@ describe("end of round scoring", () => {
             // attackers take it: 60 + 5 + 30 = 95, so the attackers take over
             const won = lastTrick({ score: 60, attackersWin: true });
             expect(won.state.trump.rank).toBe(5);
-            expect(won.state.alt).toBe(3);
+            expect(won.state.otherRank).toBe(3);
         });
 
         it("is multiplied by the size of the lead", () => {
             // two-card (pair) last trick won by the attackers: kitty (15) x 4
             const table = craft({
                 hands: { p0: [H(6), H(6)], p1: [H(14), H(14)], p2: [H(7), H(7)], p3: [H(9), H(9)] },
-                dipai: [C(5), C(10)],
-                overrides: { count: 2, atk: 1, score: 5, trump: { suit: "spades", rank: 3 }, alt: 5 },
+                kitty: [C(5), C(10)],
+                overrides: { cardsLeft: 2, attackers: 1, score: 5, trump: { suit: "spades", rank: 3 }, otherRank: 5 },
             });
             for (const [i, p] of table.players.entries()) {
                 const rank = [6, 14, 7, 9][i];
@@ -685,8 +685,8 @@ describe("end of round scoring", () => {
             // ...but at 20 starting points it is 80 and the attackers win
             const table2 = craft({
                 hands: { p0: [H(6), H(6)], p1: [H(14), H(14)], p2: [H(7), H(7)], p3: [H(9), H(9)] },
-                dipai: [C(5), C(10)],
-                overrides: { count: 2, atk: 1, score: 20, trump: { suit: "spades", rank: 3 }, alt: 5 },
+                kitty: [C(5), C(10)],
+                overrides: { cardsLeft: 2, attackers: 1, score: 20, trump: { suit: "spades", rank: 3 }, otherRank: 5 },
             });
             for (const [i, p] of table2.players.entries()) {
                 const rank = [6, 14, 7, 9][i];
@@ -701,32 +701,32 @@ describe("end of round scoring", () => {
             const table = finishWith(100, true);
             const { state } = table;
             expect(state.score).toBe(0);
-            expect(state.count).toBe(0);
+            expect(state.cardsLeft).toBe(0);
             expect(state.draw).toBe(true);
-            expect(state.dip).toBe(false);
+            expect(state.exchangingKitty).toBe(false);
             expect(handToCards(table.game.getHand("p0") ?? buildHand([]), null)).toEqual([]);
             expect(table.game.getDeck().unload()).toHaveLength(108);
         });
 
-        it("makes the new zhuang the one to declare first", () => {
+        it("makes the new dealer the one to declare first", () => {
             const table = finishWith(100, true);
-            expect(table.state.whodec).toBe(table.state.zhuang);
+            expect(table.state.declarer).toBe(table.state.dealer);
         });
 
-        // endTrick used to run `turn = chu = lead` after endRound had set `turn = zhuang`, so
+        // endTrick used to run `turn = leader = lead` after endRound had set `turn = dealer`, so
         // the next deal started with whoever won the final trick.
-        it("the next deal starts with the new zhuang, whoever won the last trick", () => {
+        it("the next deal starts with the new dealer, whoever won the last trick", () => {
             const table = finishWith(60, false); // defenders win the last trick: seat 0 leads
-            expect(table.state.zhuang).toBe(2);
+            expect(table.state.dealer).toBe(2);
             expect(table.state.turn).toBe(2);
-            expect(table.state.chu).toBe(2);
-            expect(table.state.lead).toBe(2);
-            expect(table.state.shuai).toBe(false);
+            expect(table.state.leader).toBe(2);
+            expect(table.state.winner).toBe(2);
+            expect(table.state.isThrow).toBe(false);
         });
 
-        it("also when the attackers win the last trick and the zhuang moves one seat", () => {
+        it("also when the attackers win the last trick and the dealer moves one seat", () => {
             const table = finishWith(100, true);
-            expect(table.state.zhuang).toBe(1);
+            expect(table.state.dealer).toBe(1);
             expect(table.state.turn).toBe(1);
         });
 
@@ -741,7 +741,7 @@ describe("end of round scoring", () => {
             expect(table.state.discard).toEqual([]);
         });
 
-        it("only the player whose turn it is (the new zhuang) may draw first", () => {
+        it("only the player whose turn it is (the new dealer) may draw first", () => {
             const table = finishWith(60, false);
             expect(table.game.drawCard("p0")).toBe(false);
             expect(table.game.drawCard("p2")).toBe(true);
@@ -774,9 +774,9 @@ describe("end of round scoring", () => {
     });
 
     it("scales the 80-point threshold with the table (6 players need 120)", () => {
-        const lost = lastTrick({ score: 100, attackersWin: false, players: 6, rank: 3, alt: 5 });
+        const lost = lastTrick({ score: 100, attackersWin: false, players: 6, rank: 3, otherRank: 5 });
         expect(lost.state.trump.rank).toBe(4); // 100 < 120: defenders win
-        const won = lastTrick({ score: 120, attackersWin: false, players: 6, rank: 3, alt: 5 });
+        const won = lastTrick({ score: 120, attackersWin: false, players: 6, rank: 3, otherRank: 5 });
         expect(won.state.trump.rank).toBe(5); // 120: attackers take over
     });
 });
@@ -807,8 +807,8 @@ describe("serialisation", () => {
                 handToCards(table.game.getHand(p) ?? buildHand([]), null),
             );
         }
-        expect(copy.getDipai(table.players[table.state.zhuang])).toEqual(
-            table.game.getDipai(table.players[table.state.zhuang]),
+        expect(copy.getKitty(table.players[table.state.dealer])).toEqual(
+            table.game.getKitty(table.players[table.state.dealer]),
         );
     });
 
@@ -834,9 +834,16 @@ describe("serialisation", () => {
         expect(cloneTable.state).toEqual(original.state);
     });
 
+    it("returns null for a game saved in another format", () => {
+        const saved = JSON.parse(newTable(4).game.serializeGame()) as Record<string, unknown>;
+        expect(Game.deserializeGame(JSON.stringify(saved))).not.toBeNull();
+        expect(Game.deserializeGame(JSON.stringify({ ...saved, version: undefined }))).toBeNull();
+        expect(Game.deserializeGame(JSON.stringify({ ...saved, version: 0 }))).toBeNull();
+    });
+
     it("returns null when a required part is missing", () => {
         expect(Game.deserializeGame("{}")).toBeNull();
-        expect(Game.deserializeGame(JSON.stringify({ state: {}, hands: {}, deck: {} }))).toBeNull();
+        expect(Game.deserializeGame(JSON.stringify({ version: 1, state: {}, hands: {}, deck: {} }))).toBeNull();
     });
 
     it("throws on text that is not JSON (callers must guard)", () => {
@@ -854,10 +861,10 @@ describe("view helpers", () => {
         expect(newTable().game.getHand("ghost")).toBeNull();
     });
 
-    it("getDipai is null for everyone but the zhuang", () => {
+    it("getKitty is null for everyone but the dealer", () => {
         const table = newTable();
-        expect(table.game.getDipai("p1")).toBeNull();
-        expect(table.game.getDipai("p0")).toEqual([]);
+        expect(table.game.getKitty("p1")).toBeNull();
+        expect(table.game.getKitty("p0")).toEqual([]);
     });
 });
 
@@ -874,10 +881,10 @@ describe("simulated rounds (random legal play)", () => {
         seedRandom(seed);
         const table = newTable();
         table.game.speedDraw();
-        const zhuang = table.players[table.state.zhuang];
-        const kitty = [...(table.game.getDipai(zhuang) ?? [])];
+        const dealer = table.players[table.state.dealer];
+        const kitty = [...(table.game.getKitty(dealer) ?? [])];
         const hands = cardsHeld(table);
-        table.game.exchangeDipai(zhuang, [], []);
+        table.game.exchangeKitty(dealer, [], []);
         const log = playRound(table, new RNG(seed * 7919));
         return { table, log, kitty, dealt: hands.length, hands };
     }
@@ -920,23 +927,23 @@ describe("simulated rounds (random legal play)", () => {
     it("leaves a clean table for round 2", () => {
         for (const seed of SEEDS) {
             const { table } = simulate(seed);
-            expect(table.state).toMatchObject({ round: 2, draw: true, dip: false, score: 0, count: 0, points: 0 });
+            expect(table.state).toMatchObject({ round: 2, draw: true, exchangingKitty: false, score: 0, cardsLeft: 0, points: 0 });
             expect(cardsHeld(table)).toHaveLength(0);
         }
     });
 
-    it("the zhuang advances by 1 or 2 seats and the rank by at least 1", () => {
+    it("the dealer advances by 1 or 2 seats and the rank by at least 1", () => {
         for (const seed of SEEDS) {
             const { table } = simulate(seed);
-            expect([1, 2]).toContain(table.state.zhuang);
+            expect([1, 2]).toContain(table.state.dealer);
             expect(table.state.trump.rank).toBeGreaterThanOrEqual(2);
         }
     });
 
-    it("round 2 begins with the new zhuang to draw", () => {
+    it("round 2 begins with the new dealer to draw", () => {
         for (const seed of SEEDS) {
             const { table } = simulate(seed);
-            expect(table.state.turn, `seed ${String(seed)}`).toBe(table.state.zhuang);
+            expect(table.state.turn, `seed ${String(seed)}`).toBe(table.state.dealer);
         }
     });
 
@@ -954,7 +961,7 @@ describe("simulated rounds (random legal play)", () => {
         for (const seed of SEEDS) {
             const { table } = simulate(seed);
             table.game.speedDraw();
-            expect(table.game.getDipai(table.players[table.state.zhuang])).toHaveLength(8);
+            expect(table.game.getKitty(table.players[table.state.dealer])).toHaveLength(8);
         }
     });
 });
@@ -977,7 +984,7 @@ describe("several rounds in a row", () => {
         for (let round = 1; round <= rounds && !table.state.over; round++) {
             expect(table.state.round).toBe(round);
             expect(table.state.draw, `round ${String(round)} starts in the draw phase`).toBe(true);
-            expect(table.state.turn, `round ${String(round)}: the zhuang draws first`).toBe(round === 1 ? 0 : table.state.zhuang);
+            expect(table.state.turn, `round ${String(round)}: the dealer draws first`).toBe(round === 1 ? 0 : table.state.dealer);
             expect(table.state.discard, `round ${String(round)}: nothing seen yet`).toEqual([]);
             if (round > 1) {expect(table.state.trump.suit, `round ${String(round)}: no suit declared yet`).toBeNull();}
 
@@ -986,11 +993,11 @@ describe("several rounds in a row", () => {
             for (const p of table.players) {
                 expect(handToCards(table.game.getHand(p) ?? buildHand([]), null), `round ${String(round)} hand of ${p}`).toHaveLength(per);
             }
-            const zhuang = table.players[table.state.zhuang];
-            expect(table.game.getDipai(zhuang), `round ${String(round)} kitty`).toHaveLength(kittySize);
-            expect(table.state.turn).toBe(table.state.zhuang);
+            const dealer = table.players[table.state.dealer];
+            expect(table.game.getKitty(dealer), `round ${String(round)} kitty`).toHaveLength(kittySize);
+            expect(table.state.turn).toBe(table.state.dealer);
 
-            table.game.exchangeDipai(zhuang, [], []);
+            table.game.exchangeKitty(dealer, [], []);
             const log = playRound(table, rng);
             expect(log.rejected, `round ${String(round)} had a rejected legal move`).toBe(0);
             expect(log.played, `round ${String(round)} plays every dealt card`).toHaveLength(per * tableSize);
@@ -999,7 +1006,7 @@ describe("several rounds in a row", () => {
         return { table, finished };
     }
 
-    it("every round deals evenly, starts at the zhuang and plays out cleanly (4 players)", () => {
+    it("every round deals evenly, starts at the dealer and plays out cleanly (4 players)", () => {
         for (let seed = 1; seed <= 15; seed++) {
             const { finished } = playRounds(seed, ROUNDS);
             expect(finished.length, `seed ${String(seed)}`).toBeGreaterThanOrEqual(2);
@@ -1013,7 +1020,7 @@ describe("several rounds in a row", () => {
         }
     });
 
-    it("the zhuang is always a valid seat and the rank never goes backwards", () => {
+    it("the dealer is always a valid seat and the rank never goes backwards", () => {
         for (let seed = 1; seed <= 10; seed++) {
             seedRandom(seed);
             const table = newTable();
@@ -1022,10 +1029,10 @@ describe("several rounds in a row", () => {
             for (let round = 1; round <= ROUNDS && !table.state.over; round++) {
                 dealAndSkipKitty(table);
                 playRound(table, rng);
-                expect(table.state.zhuang).toBeGreaterThanOrEqual(0);
-                expect(table.state.zhuang).toBeLessThan(4);
+                expect(table.state.dealer).toBeGreaterThanOrEqual(0);
+                expect(table.state.dealer).toBeLessThan(4);
                 // the two sides track their own rank, so compare the larger of the pair
-                const best = Math.max(table.state.trump.rank, table.state.alt);
+                const best = Math.max(table.state.trump.rank, table.state.otherRank);
                 expect(best).toBeGreaterThanOrEqual(previousRank);
                 previousRank = best;
             }
@@ -1068,8 +1075,8 @@ describe("several rounds in a row", () => {
                 const player = players[state.turn];
                 const hand = handToCards(game.getHand(player) ?? buildHand([]), state.trump);
                 const trick = players
-                    .map((_, i) => state.info.get(players[(state.chu + i) % 4])?.play?.cards ?? [])
-                    .slice(0, (state.turn - state.chu + 4) % 4)
+                    .map((_, i) => state.info.get(players[(state.leader + i) % 4])?.play?.cards ?? [])
+                    .slice(0, (state.turn - state.leader + 4) % 4)
                     .filter((cards) => cards.length > 0);
 
                 const advice = analyse({ numPlayers: 4, decks: 2, trump: state.trump, hand, trick, seen: state.discard });

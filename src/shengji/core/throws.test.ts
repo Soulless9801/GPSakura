@@ -26,11 +26,11 @@ const ihand = (cards: Card[], trump: Trump = TRUMP): SJComp.IHand => SJComp.hand
 
 /** may `play` be led as a throw, given the other players' hands? */
 function leadThrow(play: Card[], others: Card[][], trump: Trump = TRUMP): boolean {
-    return SJComp.isShuaiValid(playInfo(play, trump), playInfo([], trump), ihand(play, trump), others.map(toHand), trump);
+    return SJComp.isThrowValid(playInfo(play, trump), playInfo([], trump), ihand(play, trump), others.map(toHand), trump);
 }
 
 function followThrow(lead: Card[], hand: Card[], play: Card[], trump: Trump = TRUMP): boolean {
-    return SJComp.isShuaiValid(playInfo(play, trump), playInfo(lead, trump), ihand(hand, trump), [], trump);
+    return SJComp.isThrowValid(playInfo(play, trump), playInfo(lead, trump), ihand(hand, trump), [], trump);
 }
 
 describe("leading a throw: can an opponent beat it?", () => {
@@ -118,7 +118,7 @@ describe("leading a throw: can an opponent beat it?", () => {
 describe("leading a throw: independent oracle for 'beatable'", () => {
     /** can `opponent` beat the m-tuple run of n cards topped by `top`? written as plain loops */
     function oracleBeats(opponent: Card[], n: number, m: number, top: Card, trump: Trump): boolean {
-        const held = counts(opponent.filter((c) => SJComp.checkInline(c, top, trump)));
+        const held = counts(opponent.filter((c) => SJComp.isSameLine(c, top, trump)));
         const line: Card[] = [];
         for (const k of held.keys()) {
             const [suit, rank] = k.split(":");
@@ -183,16 +183,16 @@ describe("leading a throw: independent oracle for 'beatable'", () => {
                 ...(rng.chance(0.5) ? [C(14), D(3)] : []),
             ]);
 
-            const struct = SJComp.playToInfo({ cards: [...mine], suit: null }, trump).struct;
-            if (struct.cards.some((run) => run.length > 1)) {withTractor++;}
+            const groups = SJComp.playToInfo({ cards: [...mine], suit: null }, trump).groups;
+            if (groups.cards.some((run) => run.length > 1)) {withTractor++;}
 
             // A printed suit can contain both plain cards and trump-rank cards; that is
             // two lines, and cannot be thrown even if no opponent could beat either part.
-            let expected = mine.every(c => SJComp.checkInline(c, mine[0], trump));
-            for (let g = 0; g < struct.cards.length && expected; g++) {
-                const run = struct.cards[g];
+            let expected = mine.every(c => SJComp.isSameLine(c, mine[0], trump));
+            for (let g = 0; g < groups.cards.length && expected; g++) {
+                const run = groups.cards[g];
                 for (const opponent of others) {
-                    if (oracleBeats(opponent, run.length, struct.count[g], run[run.length - 1], trump)) {
+                    if (oracleBeats(opponent, run.length, groups.count[g], run[run.length - 1], trump)) {
                         expected = false;
                         break;
                     }
@@ -271,7 +271,7 @@ describe("following a throw made only of singles (independent oracle)", () => {
         for (const [k, n] of counts(play)) {
             if ((held.get(k) ?? 0) < n) {return false;}
         }
-        const inLine = (c: Card): boolean => SJComp.checkInline(c, lead[0], trump);
+        const inLine = (c: Card): boolean => SJComp.isSameLine(c, lead[0], trump);
         const suitCards = hand.filter(inLine);
         if (suitCards.length >= lead.length) {return play.every(inLine);}
         const played = counts(play);
@@ -388,8 +388,8 @@ describe("the advisor can answer a throw", () => {
         for (let i = 0; i < 200; i++) {
             const throwSize = rng.int(2, 5);
             const thrown = Array.from({ length: throwSize }, () => H(rng.pick(ranks)));
-            const struct = playInfo(thrown, TRUMP).struct;
-            if (struct.cards.length < 2) {continue; } // want a real throw: more than one group
+            const groups = playInfo(thrown, TRUMP).groups;
+            if (groups.cards.length < 2) {continue; } // want a real throw: more than one group
             const hand = Array.from({ length: rng.int(throwSize, 10) }, () =>
                 rng.pick([H(rng.pick(ranks)), C(rng.pick(ranks)), D(rng.pick(ranks)), S(rng.pick(ranks))]),
             );
@@ -408,47 +408,47 @@ describe("a throw through the game", () => {
                 p2: [D(3), D(4), D(5), D(6)], // void: anything
                 p3: [H(4), H(5), H(6), C(9)], // can follow in full
             },
-            overrides: { count: 4, atk: 1, trump: { suit: "spades", rank: 2 } },
+            overrides: { cardsLeft: 4, attackers: 1, trump: { suit: "spades", rank: 2 } },
         });
     }
 
     it("is accepted when unbeatable and makes the trick a throw", () => {
         const { game, state } = setup();
-        expect(game.tryShuai("p0", { cards: [H(14), H(13), H(12)], suit: null })).toBe(true);
-        expect(state.shuai).toBe(true);
+        expect(game.tryThrow("p0", { cards: [H(14), H(13), H(12)], suit: null })).toBe(true);
+        expect(state.isThrow).toBe(true);
         expect(state.turn).toBe(1);
     });
 
     it("is refused when an opponent could beat a component", () => {
         const { game, state } = craft({
             hands: { p0: [H(13), H(12), C(3)], p1: [H(14), C(4)], p2: [D(3)], p3: [D(4)] },
-            overrides: { count: 3, atk: 1 },
+            overrides: { cardsLeft: 3, attackers: 1 },
         });
-        expect(game.tryShuai("p0", { cards: [H(13), H(12)], suit: null })).toBe(false);
-        expect(state.shuai).toBe(false);
+        expect(game.tryThrow("p0", { cards: [H(13), H(12)], suit: null })).toBe(false);
+        expect(state.isThrow).toBe(false);
         expect(state.turn).toBe(0);
     });
 
     it("followers cannot answer short, and a dumped short suit plus padding is accepted", () => {
         const { game } = setup();
-        game.tryShuai("p0", { cards: [H(14), H(13), H(12)], suit: null });
+        game.tryThrow("p0", { cards: [H(14), H(13), H(12)], suit: null });
 
-        expect(game.tryShuai("p1", { cards: [H(3)], suit: null })).toBe(false); // too few cards
-        expect(game.tryShuai("p1", { cards: [C(4), C(5), C(6)], suit: null })).toBe(false); // kept the heart
-        expect(game.tryShuai("p1", { cards: [H(3), C(4), C(5)], suit: null })).toBe(true);
+        expect(game.tryThrow("p1", { cards: [H(3)], suit: null })).toBe(false); // too few cards
+        expect(game.tryThrow("p1", { cards: [C(4), C(5), C(6)], suit: null })).toBe(false); // kept the heart
+        expect(game.tryThrow("p1", { cards: [H(3), C(4), C(5)], suit: null })).toBe(true);
     });
 
     it("plays out to the end of the trick, with the right winner and card count", () => {
         const { game, state } = setup();
-        game.tryShuai("p0", { cards: [H(14), H(13), H(12)], suit: null });
-        game.tryShuai("p1", { cards: [H(3), C(4), C(5)], suit: null });
-        game.tryShuai("p2", { cards: [D(3), D(4), D(5)], suit: null });
-        game.tryShuai("p3", { cards: [H(4), H(5), H(6)], suit: null });
+        game.tryThrow("p0", { cards: [H(14), H(13), H(12)], suit: null });
+        game.tryThrow("p1", { cards: [H(3), C(4), C(5)], suit: null });
+        game.tryThrow("p2", { cards: [D(3), D(4), D(5)], suit: null });
+        game.tryThrow("p3", { cards: [H(4), H(5), H(6)], suit: null });
 
-        expect(state.count).toBe(1); // 4 - 3 cards
-        expect(state.shuai).toBe(false);
-        expect(state.lead).toBe(0); // the throw cannot be beaten
-        expect(state.chu).toBe(0);
+        expect(state.cardsLeft).toBe(1); // 4 - 3 cards
+        expect(state.isThrow).toBe(false);
+        expect(state.winner).toBe(0); // the throw cannot be beaten
+        expect(state.leader).toBe(0);
         expect(state.turn).toBe(0);
         expect(state.discard).toHaveLength(12);
     });
@@ -456,10 +456,10 @@ describe("a throw through the game", () => {
     it("a ruff of a throw needs the same number of trumps", () => {
         const { game, state } = craft({
             hands: { p0: [H(14), H(13), C(3)], p1: [S(3), S(4), C(4)], p2: [D(3), D(4)], p3: [D(5), D(6)] },
-            overrides: { count: 3, atk: 1 },
+            overrides: { cardsLeft: 3, attackers: 1 },
         });
-        game.tryShuai("p0", { cards: [H(14), H(13)], suit: null });
-        expect(game.tryShuai("p1", { cards: [S(3), S(4)], suit: null })).toBe(true); // void in hearts: free to ruff
-        expect(state.lead).toBe(1);
+        game.tryThrow("p0", { cards: [H(14), H(13)], suit: null });
+        expect(game.tryThrow("p1", { cards: [S(3), S(4)], suit: null })).toBe(true); // void in hearts: free to ruff
+        expect(state.winner).toBe(1);
     });
 });

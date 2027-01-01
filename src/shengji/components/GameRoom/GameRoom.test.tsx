@@ -35,7 +35,7 @@ vi.mock("/src/services/request", () => ({ clientRequest: fake.request }));
 
 import GameRoom from "./GameRoom";
 
-const state = (): ReturnType<typeof craft>["state"] => craft({ hands: {}, overrides: { turn: 0, lead: 0, chu: 0 } }).state;
+const state = (): ReturnType<typeof craft>["state"] => craft({ hands: {}, overrides: { turn: 0, winner: 0, leader: 0 } }).state;
 const present = (ids: string[]): { clientId: string; data: { username: string; team: number } }[] =>
     ids.map((clientId, index) => ({ clientId, data: { username: clientId, team: index % 2 } }));
 
@@ -166,8 +166,8 @@ describe("Shengji advice", () => {
         await screen.findByRole("button", { name: "3hearts" });
         fireEvent.click(screen.getByRole("button", { name: "Toggle Help" }));
         const game = state();
-        game.chu = 2;
-        game.lead = 3;
+        game.leader = 2;
+        game.winner = 3;
         const p2 = game.info.get("p2");
         const p3 = game.info.get("p3");
         if (!p2 || !p3) {throw new Error("Missing seats");}
@@ -175,7 +175,7 @@ describe("Shengji advice", () => {
         p3.play = { cards: [card("hearts", 9)], suit: null };
         await emitState(game);
         expect(analyse.mock.lastCall?.[0].trick).toEqual([p2.play.cards, p3.play.cards]);
-        await emitState({ ...game, chu: 0, lead: 0 });
+        await emitState({ ...game, leader: 0, winner: 0 });
         expect(analyse.mock.lastCall?.[0].trick).toEqual([]);
     });
 });

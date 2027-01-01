@@ -73,18 +73,18 @@ function GameInfo({ identity, roomId, team, game, missing }: { identity: Identit
     const [hand, setHand] = useState<SJCore.Hand | null>(null);
     const handRef = useRef<HandRef>(null);
 
-    const [dipai, setDipai] = useState<SJCore.Card[] | null>([]);
-    const dipaiRef = useRef<HandRef>(null);
+    const [kitty, setKitty] = useState<SJCore.Card[] | null>([]);
+    const kittyRef = useRef<HandRef>(null);
 
     const parseRes = (res: string | null): void => {
         if (res === null) {return;}
         const data = deserialize<{ 
             hand?: SJCore.HandData, 
-            dipai?: SJCore.Card[]
+            kitty?: SJCore.Card[]
         }>(res);
 
         if (data.hand) {setHand(SJCore.Hand.deserialize(data.hand));}
-        if (data.dipai) {setDipai(data.dipai);}
+        if (data.kitty) {setKitty(data.kitty);}
     }
 
     const runAsync = <T,>(action: () => Promise<T>): void => {
@@ -144,13 +144,13 @@ function GameInfo({ identity, roomId, team, game, missing }: { identity: Identit
         parseRes(res);
     }
 
-    async function shuaiCards() {
+    async function throwCards() {
         const cards = handRef.current?.getActiveCards() || [];
-        if (cards.length === 0) {return;} // must select cards to shuai
+        if (cards.length === 0) {return;} // must select cards to throw
         const play = { cards: cards.map(c => ({ suit: c.suit, rank: c.rank })) }; // assert type
         const res = await SJRequest({
             roomId,
-            action: "shuai",
+            action: "throw",
             identity,
             payload: {
                 play: JSON.stringify(play),
@@ -160,10 +160,10 @@ function GameInfo({ identity, roomId, team, game, missing }: { identity: Identit
         parseRes(res);
     }
 
-    async function getDipai() {
+    async function getKitty() {
         const res = await SJRequest({
             roomId,
-            action: "dipai",
+            action: "kitty",
             identity,
         });
 
@@ -180,9 +180,9 @@ function GameInfo({ identity, roomId, team, game, missing }: { identity: Identit
         });
     }
 
-    async function exchangeDipai() {
+    async function exchangeKitty() {
         const give = handRef.current?.getActiveCards() || [];
-        const receive = dipaiRef.current?.getActiveCards() || [];
+        const receive = kittyRef.current?.getActiveCards() || [];
         const res = await SJRequest({
             roomId,
             action: "exchange",
@@ -200,8 +200,8 @@ function GameInfo({ identity, roomId, team, game, missing }: { identity: Identit
 
     const [help, setHelp] = useState<boolean>(false); // toggle advice display
     const advice = useMemo<SJAdvt.Advice | null>(() => {
-        if (!game || !hand || !help || game.over || game.draw || game.dip || game.players[game.turn] !== identity?.clientId) {return null;}
-        let i = game.chu;
+        if (!game || !hand || !help || game.over || game.draw || game.exchangingKitty || game.players[game.turn] !== identity?.clientId) {return null;}
+        let i = game.leader;
         const tricks : SJAdvt.Move[] = [];
         for (let steps = 0; steps < game.players.length && i !== game.turn; steps++) {
             const play = game.info.get(game.players[i])?.play;
@@ -230,10 +230,10 @@ function GameInfo({ identity, roomId, team, game, missing }: { identity: Identit
         // phase update
         if (game.over) {setPhase("over");}
         else if (game.draw) {setPhase("draw");}
-        else if (game.dip) {
-            setPhase("dipai");
-            if (game.players[game.zhuang] !== identity?.clientId) {return;}
-            runAsync(getDipai);
+        else if (game.exchangingKitty) {
+            setPhase("kitty");
+            if (game.players[game.dealer] !== identity?.clientId) {return;}
+            runAsync(getKitty);
         } else {
             setPhase("play");
         }
@@ -242,7 +242,7 @@ function GameInfo({ identity, roomId, team, game, missing }: { identity: Identit
     useEffect(() => {
         if (!phase || phase === "over") {setHand(null);}
         else {
-            if (phase !== "dipai") {setDipai([]);}
+            if (phase !== "kitty") {setKitty([]);}
             else {runAsync(getHand);}
         }
     }, [phase]);
@@ -267,18 +267,18 @@ function GameInfo({ identity, roomId, team, game, missing }: { identity: Identit
                         <div className="ui-stack sjg-trump">
                             <p>Trump</p>
                             <Card card={SJConv.trumpToCard(game.trump)} />
-                            <p>Declared <strong>{game.declare}</strong>x by <strong>{game.info.get(game.players[game.whodec])?.username}</strong></p>
+                            <p>Declared <strong>{game.declaredCopies}</strong>x by <strong>{game.info.get(game.players[game.declarer])?.username}</strong></p>
                         </div>
                         <div className="sjg-info">
                             <p>Trump: <strong>{game.trump.rank}</strong></p>
-                            <p>Zhuang (庄):  <strong>{game.info.get(game.players[game.zhuang])?.username}</strong></p>
+                            <p>Dealer (庄):  <strong>{game.info.get(game.players[game.dealer])?.username}</strong></p>
                         </div>
                         <div className="sjg-info">
-                            <p>Team: {(team === -1 ? "Spectator" : (game.atk === team) ? "Attack" : "Defense")}</p>
+                            <p>Team: {(team === -1 ? "Spectator" : (game.attackers === team) ? "Attack" : "Defense")}</p>
                             <p>Points (分): <strong>{game.score}</strong></p>
                         </div>
                         <div className="sjg-info">
-                            <p>Lead: <strong>{game.info.get(game.players[game.lead])?.username}</strong></p>
+                            <p>Winning: <strong>{game.info.get(game.players[game.winner])?.username}</strong></p>
                             <p>Turn: <strong>{game.info.get(game.players[game.turn])?.username}</strong></p>
                         </div>
                     </div>
@@ -287,7 +287,7 @@ function GameInfo({ identity, roomId, team, game, missing }: { identity: Identit
                         <div className="ui-stack sjg-play">
                             <div className="ui-panel sjg-plays">
                                 {game.players.map((player, i) => (
-                                    <div key={i} className={`sjg-play__player${i === game.turn ? ' active' : ''}${i === game.lead ? ' lead' : ''}`}>
+                                    <div key={i} className={`sjg-play__player${i === game.turn ? ' active' : ''}${i === game.winner ? ' winner' : ''}`}>
                                         <p>{game.info.get(player)?.username}'s Play</p>
                                         <Hand cards={game.info.get(player)?.play?.cards || []}/>
                                     </div>
@@ -295,19 +295,19 @@ function GameInfo({ identity, roomId, team, game, missing }: { identity: Identit
                             </div>
                         </div>
                     )}
-                    {phase === "dipai" && (
-                        <div className="ui-stack sjg-dipai">
-                            {identity?.clientId === game.players[game.zhuang] && (
+                    {phase === "kitty" && (
+                        <div className="ui-stack sjg-kitty">
+                            {identity?.clientId === game.players[game.dealer] && (
                                 <>
-                                    <p>Dipai (底牌)</p>
-                                    <Hand ref={dipaiRef} cards={dipai || []} className="sjg-hand__wrapper"/>
+                                    <p>Kitty (底牌)</p>
+                                    <Hand ref={kittyRef} cards={kitty || []} className="sjg-hand__wrapper"/>
                                     <div className="sjg-button__group">
-                                        <button className="sjg-button__game" onClick={() => { runAsync(exchangeDipai); }} disabled={actionDisabled}>Exchange Dipai</button>
-                                        <button className="sjg-button__game" onClick={() => { runAsync(getDipai); }} disabled={actionDisabled}>Get Dipai</button>
+                                        <button className="sjg-button__game" onClick={() => { runAsync(exchangeKitty); }} disabled={actionDisabled}>Exchange Kitty</button>
+                                        <button className="sjg-button__game" onClick={() => { runAsync(getKitty); }} disabled={actionDisabled}>Get Kitty</button>
                                     </div>
                                 </>
                             ) || (
-                                <p>Waiting for <strong>{game.info.get(game.players[game.zhuang])?.username}</strong> to look at their dipai.</p>
+                                <p>Waiting for <strong>{game.info.get(game.players[game.dealer])?.username}</strong> to look at their kitty.</p>
                             )}
                         </div>
                     )}
@@ -327,10 +327,10 @@ function GameInfo({ identity, roomId, team, game, missing }: { identity: Identit
                                     {phase === "play" && (
                                         <>
                                             <button className="sjg-button__game" onClick={() => { runAsync(playCards); }} disabled={actionDisabled}>Play Cards</button>
-                                            <button className="sjg-button__game" onClick={() => { runAsync(shuaiCards); }} disabled={actionDisabled}>Gamble (甩)</button>
+                                            <button className="sjg-button__game" onClick={() => { runAsync(throwCards); }} disabled={actionDisabled}>Throw (甩)</button>
                                         </>
                                     )}
-                                    {(phase === "dipai" || phase === "draw") && (
+                                    {(phase === "kitty" || phase === "draw") && (
                                         <button className="sjg-button__game" onClick={() => { runAsync(callTrump); }} disabled={actionDisabled}>Call Trump (亮)</button>
                                     )}
                                     <button className="sjg-button__game" onClick={() => { runAsync(getHand); }}>Refresh Hand</button>

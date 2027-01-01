@@ -164,7 +164,7 @@ describe("conditions", () => {
         expect(CONDITIONS.is_late(ctx({ move: [H(3)], early: true }))).toBe(false);
     });
 
-    it("is_trump_line needs every card in the main line, is_side_suit needs none", () => {
+    it("is_trump_line needs every card in the trump line, is_side_suit needs none", () => {
         expect(CONDITIONS.is_trump_line(ctx({ move: [S(3), H(2)] }))).toBe(true);
         expect(CONDITIONS.is_trump_line(ctx({ move: [S(3), H(3)] }))).toBe(false);
         expect(CONDITIONS.is_side_suit(ctx({ move: [H(3), C(4)] }))).toBe(true);
@@ -190,7 +190,7 @@ describe("conditions", () => {
         expect(CONDITIONS.move_loses_trick(ctx({ move: [H(3)], ...follow }))).toBe(true);
     });
 
-    it("move_spends_trump needs a plain lead and a main-line card in the move", () => {
+    it("move_spends_trump needs a plain lead and a trump-line card in the move", () => {
         const plainLead = { isLead: false, trick: [[H(10)]] as Move[], myPosition: 1, winningPosition: 0 };
         expect(CONDITIONS.move_spends_trump(ctx({ move: [S(3)], ...plainLead }))).toBe(true);
         expect(CONDITIONS.move_spends_trump(ctx({ move: [C(3)], ...plainLead }))).toBe(false);

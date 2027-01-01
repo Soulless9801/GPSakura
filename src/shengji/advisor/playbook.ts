@@ -81,8 +81,8 @@ export const PARAMETERS: Record<string, number> = {
 function isBoss(ctx: Ctx): boolean {
     if (ctx.move.length === 0) {return false;}
     const ranked: Card[] = [...ctx.move].sort((a, b) => {
-        const mainA: number = SJComp.isMainLine(a, ctx.trump) ? 1 : 0;
-        const mainB: number = SJComp.isMainLine(b, ctx.trump) ? 1 : 0;
+        const mainA: number = SJComp.isTrump(a, ctx.trump) ? 1 : 0;
+        const mainB: number = SJComp.isTrump(b, ctx.trump) ? 1 : 0;
         if (mainA !== mainB) {return mainA - mainB;}
         return a.rank - b.rank;
     });
@@ -97,13 +97,13 @@ function isBoss(ctx: Ctx): boolean {
 function createsVoid(ctx: Ctx): number {
     const left: Map<string, number> = new Map<string, number>();
     for (const [card, n] of distinctCounts(ctx.hand)) {
-        if (SJComp.isMainLine(card, ctx.trump)) {continue;}
+        if (SJComp.isTrump(card, ctx.trump)) {continue;}
         left.set(card.suit, (left.get(card.suit) || 0) + n);
     }
 
     const spent: Map<string, number> = new Map<string, number>();
     for (const card of ctx.move) {
-        if (SJComp.isMainLine(card, ctx.trump)) {continue;}
+        if (SJComp.isTrump(card, ctx.trump)) {continue;}
         spent.set(card.suit, (spent.get(card.suit) || 0) + 1);
     }
 
@@ -130,13 +130,13 @@ function takesTrick(ctx: Ctx): boolean {
 
 export const FEATURES: Record<string, (ctx: Ctx) => number> = {
     structure_run_extra: (ctx) => {
-        const struct = playInfo(ctx.move, ctx.trump).struct;
-        if (!struct.cards.length) {return 0;}
-        return Math.max(0, struct.cards[0].length - 1);
+        const groups = playInfo(ctx.move, ctx.trump).groups;
+        if (!groups.cards.length) {return 0;}
+        return Math.max(0, groups.cards[0].length - 1);
     },
     structure_multiplicity_extra: (ctx) => {
-        const struct = playInfo(ctx.move, ctx.trump).struct;
-        return Math.max(0, (struct.count.length ? struct.count[0] : 1) - 1);
+        const groups = playInfo(ctx.move, ctx.trump).groups;
+        return Math.max(0, (groups.count.length ? groups.count[0] : 1) - 1);
     },
     top_card_strength: (ctx) => {
         const best: number = Math.max(...ctx.move.map((card) => ctx.order.get(cardKey(card)) || 0));
@@ -175,8 +175,8 @@ export const CONDITIONS: Record<string, (ctx: Ctx) => boolean> = {
     is_follow: (ctx) => !ctx.isLead,
     is_early: (ctx) => ctx.early,
     is_late: (ctx) => !ctx.early,
-    is_trump_line: (ctx) => ctx.move.every((card) => SJComp.isMainLine(card, ctx.trump)),
-    is_side_suit: (ctx) => !ctx.move.some((card) => SJComp.isMainLine(card, ctx.trump)),
+    is_trump_line: (ctx) => ctx.move.every((card) => SJComp.isTrump(card, ctx.trump)),
+    is_side_suit: (ctx) => !ctx.move.some((card) => SJComp.isTrump(card, ctx.trump)),
     is_boss_card: (ctx) => isBoss(ctx),
     partner_winning: (ctx) =>
         ctx.winningPosition !== null && (ctx.myPosition - ctx.winningPosition) % 2 === 0,
@@ -185,9 +185,9 @@ export const CONDITIONS: Record<string, (ctx: Ctx) => boolean> = {
     move_takes_trick: (ctx) => takesTrick(ctx),
     move_loses_trick: (ctx) => !takesTrick(ctx),
     move_spends_trump: (ctx) =>
-        ctx.move.some((card) => SJComp.isMainLine(card, ctx.trump)) &&
+        ctx.move.some((card) => SJComp.isTrump(card, ctx.trump)) &&
         ctx.trick.length > 0 &&
-        !SJComp.isMainLine(ctx.trick[0][0], ctx.trump),
+        !SJComp.isTrump(ctx.trick[0][0], ctx.trump),
     pot_is_empty: (ctx) => ctx.pot <= 0,
     win_probability_below_threshold: (ctx) => ctx.winProbability < ctx.threshold,
 };

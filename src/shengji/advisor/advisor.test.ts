@@ -81,7 +81,7 @@ describe("legal move generation", () => {
         const moves = legalMoves(hand, lead, TRUMP);
         expect(moves).toContainEqual([H(7), H(8)]);
     });
-    it("allows filling in of a triple tlj with equal number of pairs", () => {
+    it("allows filling in of a triple tractor with equal number of pairs", () => {
         const hand: Card[] = [H(6), H(6), H(7), H(7), H(8), H(8), H(9), H(10)];
         const lead: Move = [H(12), H(12), H(12), H(13), H(13), H(13)];
         const moves = legalMoves(hand, lead, TRUMP);

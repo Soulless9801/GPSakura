@@ -160,7 +160,7 @@ function discardPreference(off: Array<[Card, number]>, trump: Trump): Map<string
     for (const [card] of off) {
         pref.set(
             cardKey(card),
-            (SJComp.isMainLine(card, trump) ? 100.0 : 0.0) +
+            (SJComp.isTrump(card, trump) ? 100.0 : 0.0) +
                 pointValue(card) * 3.0 +
                 (suitLength.get(card.suit) || 0) * 0.5 +
                 card.rank * 0.1,
@@ -226,7 +226,7 @@ function generateFollows(hand: Card[], lead: Move, trump: Trump, maxCandidates: 
     const line: Array<[Card, number]> = [];
     const off: Array<[Card, number]> = [];
     for (const entry of distinctCounts(hand)) {
-        if (SJComp.checkInline(entry[0], leadCard, trump)) {line.push(entry);}
+        if (SJComp.isSameLine(entry[0], leadCard, trump)) {line.push(entry);}
         else {off.push(entry);}
     }
     const lineTotal: number = line.reduce((sum, [, n]) => sum + n, 0);

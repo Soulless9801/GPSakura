@@ -66,7 +66,7 @@ function oracle(hand: Card[], lead: Card[], play: Card[], trump: Trump): boolean
         if ((held.get(k) ?? 0) < n) {return false;}
     }
 
-    const inLine = (c: Card): boolean => SJComp.checkInline(c, lead[0], trump);
+    const inLine = (c: Card): boolean => SJComp.isSameLine(c, lead[0], trump);
     const suitCards = hand.filter(inLine);
     const playedSuit = play.filter(inLine);
 
@@ -121,7 +121,7 @@ describe("following a single or a pair (compared with an independent oracle)", (
             const lead = leadPair ? [leadSuitCard, leadSuitCard] : [leadSuitCard];
             if (lead.length > hand.length) {continue;}
 
-            const handCounts = [...counts(hand.filter((c) => SJComp.checkInline(c, lead[0], trump))).values()];
+            const handCounts = [...counts(hand.filter((c) => SJComp.isSameLine(c, lead[0], trump))).values()];
             if (leadPair && handCounts.some((n) => n === 2 || n === 4)) {pairs++;}
             if (leadPair && handCounts.some((n) => n === 3)) {triples++;}
 
@@ -214,7 +214,7 @@ describe("no hand is ever left without a legal reply", () => {
 
             const followerHand = randomHand(rng, rng.int(lead.length, 12), copies);
             const replies = legalMoves(followerHand, lead, trump);
-            const info = playInfo(lead, trump).struct;
+            const info = playInfo(lead, trump).groups;
             structures.add(`${String(info.cards[0].length)}x${String(info.count[0])}`);
 
             expect(

@@ -68,7 +68,7 @@ function getCardFromData(data: number[], suit: Suit, trump: Trump): Card | null 
     if (data[1] === 1) {card.rank = trump.rank;}
     if (trump.suit && data[2] === 1) {card.suit = trump.suit;}
 
-    if (data[1] === 1 && data[2] === 0) { // randomly pick a small trump suit that is not the trump suit
+    if (data[1] === 1 && data[2] === 0) { // randomly pick an off-suit trump-rank card
         if (card.suit === trump.suit) {
             let val : boolean = card.suit !== trump.suit;
             while (val) {
@@ -127,7 +127,7 @@ function randomTrump(rng: RNG): Trump {
 }
 
 // generates a trick, any suit if suit is null, otherwise must be the specified suit
-function randomTrick(rng: RNG, suit: Suit | null): Play {
+function randomSet(rng: RNG, suit: Suit | null): Play {
 
     const kindroll = rng.next();
 
@@ -151,24 +151,24 @@ function randomTrick(rng: RNG, suit: Suit | null): Play {
 // generate a random play
 function randomLeadPlay(rng: RNG, trump: Trump): Play {
 
-    const trick : Play = randomTrick(rng, null);
+    const trick : Play = randomSet(rng, null);
 
     if (trick.cards.length === 1) {return trick;}
 
-    let trick_count : number = 1;
-    const trick_rng = rng.next();
+    let run_length : number = 1;
+    const run_rng = rng.next();
 
-    if (trick_rng > 0.2) {trick_count++;}
-    if (trick_rng > 0.5) {trick_count++;}
+    if (run_rng > 0.2) {run_length++;}
+    if (run_rng > 0.5) {run_length++;}
 
-    if (trick_count === 1) {return trick;}
+    if (run_length === 1) {return trick;}
 
     const play: Play = { cards: [], suit: trick.suit };
 
     for (const card of trick.cards){
         play.cards.push(card);
         let nxt : Card | null = card;
-        for (let i = 1; i < trick_count; i++) {
+        for (let i = 1; i < run_length; i++) {
             nxt = getNextCard(nxt, trump); // just in case
             if (!nxt) {break;}
             play.cards.push(nxt);
@@ -197,12 +197,12 @@ function randomFollowPlay(rng: RNG, ilead: IPlay, trump: Trump): { play: Play, h
     }
 
     const lead = ilead.play;
-    const lead_struct = ilead.struct;
+    const lead_groups = ilead.groups;
 
-    // console.log(lead_struct);
+    // console.log(lead_groups);
 
-    const n : number = lead_struct.cards[0].length;
-    const m : number = lead_struct.count[0];
+    const n : number = lead_groups.cards[0].length;
+    const m : number = lead_groups.count[0];
 
     // console.log(ilead);
 
@@ -222,12 +222,12 @@ function randomFollowPlay(rng: RNG, ilead: IPlay, trump: Trump): { play: Play, h
                 trick.cards.push(nxt);
             }
         } else {
-            trick = randomTrick(rng, play.suit);
+            trick = randomSet(rng, play.suit);
 
             let val : boolean = trick.cards.length <= m;
 
             while (!val) {
-                trick = randomTrick(rng, play.suit);
+                trick = randomSet(rng, play.suit);
                 val = trick.cards.length <= m;
             }
 

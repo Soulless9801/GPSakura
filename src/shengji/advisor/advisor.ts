@@ -81,10 +81,10 @@ function survivalProbability(
 
     const iwin = playInfo(winning, trump);
     const top: Card = iwin.play.cards[iwin.play.cards.length - 1]; // sorted ascending
-    const width: number = iwin.struct.count.length ? Math.max(...iwin.struct.count) : 1;
+    const width: number = iwin.groups.count.length ? Math.max(...iwin.groups.count) : 1;
 
     const leadCard: Card = trick[0][0];
-    const ledLineIsTrump: boolean = SJComp.isMainLine(leadCard, trump);
+    const ledLineIsTrump: boolean = SJComp.isTrump(leadCard, trump);
 
     // Only a card in the led line can beat us by rank. A trump beats a plain lead, but
     // only from a seat that is void in that suit — counting every unseen trump as a live
@@ -94,7 +94,7 @@ function survivalProbability(
     let linePool: number = 0;
     for (const [card, n] of unseen) {
         pool += n;
-        if (!SJComp.checkInline(card, leadCard, trump)) {continue;}
+        if (!SJComp.isSameLine(card, leadCard, trump)) {continue;}
         linePool += n;
         if (n >= width && SJComp.isCardBigger(card, top, trump)) {beaters += n;}
     }

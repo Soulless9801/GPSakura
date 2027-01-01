@@ -48,21 +48,21 @@ describe("card strength ordering", () => {
             for (let j = 0; j < ascending.length; j++) {
                 const a = ascending[i];
                 const b = ascending[j];
-                const sameLine = SJComp.checkInline(a, b, T);
-                const bothMain = SJComp.isMainLine(a, T) && SJComp.isMainLine(b, T);
+                const sameLine = SJComp.isSameLine(a, b, T);
+                const bothMain = SJComp.isTrump(a, T) && SJComp.isTrump(b, T);
                 if (!sameLine && !bothMain) {continue;}
                 expect(SJComp.isCardBigger(a, b, T), `${JSON.stringify(a)} vs ${JSON.stringify(b)}`).toBe(i > j);
             }
         }
     });
 
-    it("a main-line card beats a plain card regardless of rank", () => {
+    it("a trump-line card beats a plain card regardless of rank", () => {
         expect(SJComp.isCardBigger(S(3), H(14), T)).toBe(true);
         expect(SJComp.isCardBigger(H(2), H(14), T)).toBe(true);
         expect(SJComp.isCardBigger(SJ, H(14), T)).toBe(true);
     });
 
-    it("a plain card never beats a main-line lead", () => {
+    it("a plain card never beats a trump-line lead", () => {
         expect(SJComp.isCardBigger(H(14), S(3), T)).toBe(false);
         expect(SJComp.isCardBigger(H(14), SJ, T)).toBe(false);
     });
@@ -83,40 +83,40 @@ describe("card strength ordering", () => {
     });
 
     it("the trump rank is skipped in a plain suit, not ranked there", () => {
-        // with rank 7 trump, the hearts 7 is a main-line card
+        // with rank 7 trump, the hearts 7 is a trump-line card
         const T7: Trump = { suit: "spades", rank: 7 };
-        expect(SJComp.isMainLine(H(7), T7)).toBe(true);
+        expect(SJComp.isTrump(H(7), T7)).toBe(true);
         expect(SJComp.isCardBigger(H(7), H(14), T7)).toBe(true);
         expect(SJComp.isCardBigger(H(8), H(6), T7)).toBe(true);
     });
 
     it("in a no-trump round only jokers and the trump rank are special", () => {
         const NT: Trump = { suit: null, rank: 5 };
-        expect(SJComp.isMainLine(SJ, NT)).toBe(true);
-        expect(SJComp.isMainLine(H(5), NT)).toBe(true);
-        expect(SJComp.isMainLine(S(14), NT)).toBe(false);
+        expect(SJComp.isTrump(SJ, NT)).toBe(true);
+        expect(SJComp.isTrump(H(5), NT)).toBe(true);
+        expect(SJComp.isTrump(S(14), NT)).toBe(false);
         expect(SJComp.isCardBigger(H(5), S(14), NT)).toBe(true);
         expect(SJComp.isCardBigger(H(5), C(5), NT)).toBe(false);
     });
 
     it("a joker declaration (suit 'jokers') makes the jokers' own suit the trump suit", () => {
         const JT: Trump = { suit: "jokers", rank: 5 };
-        expect(SJComp.isMainLine(SJ, JT)).toBe(true);
-        expect(SJComp.isMainLine(S(14), JT)).toBe(false);
+        expect(SJComp.isTrump(SJ, JT)).toBe(true);
+        expect(SJComp.isTrump(S(14), JT)).toBe(false);
         expect(SJComp.isCardBigger(BJ, SJ, JT)).toBe(true);
     });
 });
 
-describe("isMainLine", () => {
+describe("isTrump", () => {
     it("is true for trump suit, trump rank in any suit, and jokers", () => {
-        expect(SJComp.isMainLine(S(9), T)).toBe(true);
-        expect(SJComp.isMainLine(H(2), T)).toBe(true);
-        expect(SJComp.isMainLine(SJ, T)).toBe(true);
+        expect(SJComp.isTrump(S(9), T)).toBe(true);
+        expect(SJComp.isTrump(H(2), T)).toBe(true);
+        expect(SJComp.isTrump(SJ, T)).toBe(true);
     });
 
     it("is false for ordinary plain cards", () => {
-        expect(SJComp.isMainLine(H(9), T)).toBe(false);
-        expect(SJComp.isMainLine(D(14), T)).toBe(false);
+        expect(SJComp.isTrump(H(9), T)).toBe(false);
+        expect(SJComp.isTrump(D(14), T)).toBe(false);
     });
 });
 
@@ -162,13 +162,13 @@ describe("tiny helpers", () => {
         expect(SJComp.isAllJokers([SJ, H(3)])).toBe(false);
     });
 
-    it("checkInline demands the same line, and a legal card", () => {
-        expect(SJComp.checkInline(H(3), H(14), T)).toBe(true);
-        expect(SJComp.checkInline(C(3), H(14), T)).toBe(false);
-        expect(SJComp.checkInline(S(3), SJ, T)).toBe(true); // both main line
-        expect(SJComp.checkInline(H(3), SJ, T)).toBe(false);
-        expect(SJComp.checkInline(SJ, H(3), T)).toBe(false);
-        expect(SJComp.checkInline(card("hearts", 1), H(3), T)).toBe(false); // illegal card
+    it("isSameLine demands the same line, and a legal card", () => {
+        expect(SJComp.isSameLine(H(3), H(14), T)).toBe(true);
+        expect(SJComp.isSameLine(C(3), H(14), T)).toBe(false);
+        expect(SJComp.isSameLine(S(3), SJ, T)).toBe(true); // both trump line
+        expect(SJComp.isSameLine(H(3), SJ, T)).toBe(false);
+        expect(SJComp.isSameLine(SJ, H(3), T)).toBe(false);
+        expect(SJComp.isSameLine(card("hearts", 1), H(3), T)).toBe(false); // illegal card
     });
 });
 
@@ -186,7 +186,7 @@ describe("getNextCardData / isCardNext", () => {
         expect(SJComp.isCardNext(C(3), H(14), T)).toBe(false);
     });
 
-    it("climbs the whole main line: trump A -> off-suit 2 -> trump 2 -> SJ -> BJ", () => {
+    it("climbs the whole trump line: trump A -> off-suit 2 -> trump 2 -> SJ -> BJ", () => {
         expect(SJComp.isCardNext(H(2), S(14), T)).toBe(true);
         expect(SJComp.isCardNext(C(2), S(14), T)).toBe(true); // any off-suit 2 follows the A
         expect(SJComp.isCardNext(S(2), H(2), T)).toBe(true);
@@ -249,57 +249,57 @@ describe("getNextCardData / isCardNext", () => {
     });
 });
 
-describe("play structure (getPlayStruct)", () => {
+describe("play structure (getGroups)", () => {
     it("reads a single", () => {
-        expect(iplay([H(5)]).struct).toEqual({ cards: [[H(5)]], count: [1] });
+        expect(iplay([H(5)]).groups).toEqual({ cards: [[H(5)]], count: [1] });
     });
 
     it("reads a pair", () => {
-        expect(iplay([H(5), H(5)]).struct).toEqual({ cards: [[H(5)]], count: [2] });
+        expect(iplay([H(5), H(5)]).groups).toEqual({ cards: [[H(5)]], count: [2] });
     });
 
     it("reads a triple", () => {
-        expect(iplay([H(5), H(5), H(5)]).struct).toEqual({ cards: [[H(5)]], count: [3] });
+        expect(iplay([H(5), H(5), H(5)]).groups).toEqual({ cards: [[H(5)]], count: [3] });
     });
 
     it("reads a tractor of pairs", () => {
-        expect(iplay([H(6), H(5), H(5), H(6)]).struct).toEqual({ cards: [[H(5), H(6)]], count: [2] });
+        expect(iplay([H(6), H(5), H(5), H(6)]).groups).toEqual({ cards: [[H(5), H(6)]], count: [2] });
     });
 
     it("reads a three-pair tractor", () => {
-        const struct = iplay([H(5), H(5), H(6), H(6), H(7), H(7)]).struct;
-        expect(struct).toEqual({ cards: [[H(5), H(6), H(7)]], count: [2] });
+        const groups = iplay([H(5), H(5), H(6), H(6), H(7), H(7)]).groups;
+        expect(groups).toEqual({ cards: [[H(5), H(6), H(7)]], count: [2] });
     });
 
     it("never builds a 'tractor' of singles", () => {
-        expect(iplay([H(5), H(6)]).struct).toEqual({ cards: [[H(5)], [H(6)]], count: [1, 1] });
+        expect(iplay([H(5), H(6)]).groups).toEqual({ cards: [[H(5)], [H(6)]], count: [1, 1] });
     });
 
     it("splits non-consecutive pairs into separate groups", () => {
-        const struct = iplay([H(5), H(5), H(8), H(8)]).struct;
-        expect(struct.cards).toEqual([[H(5)], [H(8)]]);
-        expect(struct.count).toEqual([2, 2]);
+        const groups = iplay([H(5), H(5), H(8), H(8)]).groups;
+        expect(groups.cards).toEqual([[H(5)], [H(8)]]);
+        expect(groups.count).toEqual([2, 2]);
     });
 
     it("does not join a pair to a consecutive triple", () => {
-        const struct = iplay([H(5), H(5), H(6), H(6), H(6)]).struct;
-        expect(struct.count).toEqual([2, 3]);
+        const groups = iplay([H(5), H(5), H(6), H(6), H(6)]).groups;
+        expect(groups.count).toEqual([2, 3]);
     });
 
     it("bridges across the skipped trump rank", () => {
         const T3: Trump = { suit: "spades", rank: 3 };
-        const struct = iplay([H(2), H(2), H(4), H(4)], T3).struct;
-        expect(struct).toEqual({ cards: [[H(2), H(4)]], count: [2] });
+        const groups = iplay([H(2), H(2), H(4), H(4)], T3).groups;
+        expect(groups).toEqual({ cards: [[H(2), H(4)]], count: [2] });
     });
 
     it("links trump suit A to off-suit trump-rank pairs and on to the trump-rank pair", () => {
-        const struct = iplay([S(14), S(14), H(2), H(2), S(2), S(2)]).struct;
-        expect(struct).toEqual({ cards: [[S(14), H(2), S(2)]], count: [2] });
+        const groups = iplay([S(14), S(14), H(2), H(2), S(2), S(2)]).groups;
+        expect(groups).toEqual({ cards: [[S(14), H(2), S(2)]], count: [2] });
     });
 
     it("a pair of small jokers and a pair of big jokers are a tractor", () => {
         const T7: Trump = { suit: "spades", rank: 7 };
-        expect(iplay([SJ, SJ, BJ, BJ], T7).struct).toEqual({ cards: [[SJ, BJ]], count: [2] });
+        expect(iplay([SJ, SJ, BJ, BJ], T7).groups).toEqual({ cards: [[SJ, BJ]], count: [2] });
     });
 
     it.each<[string, Trump]>([
@@ -307,7 +307,7 @@ describe("play structure (getPlayStruct)", () => {
         ["jokers declared", { suit: "jokers", rank: 2 }],
         ["no trump suit", { suit: null, rank: 2 }],
     ])("a joker tractor is recognised with %s", (_label, trump) => {
-        expect(iplay([SJ, SJ, BJ, BJ], trump).struct).toEqual({ cards: [[SJ, BJ]], count: [2] });
+        expect(iplay([SJ, SJ, BJ, BJ], trump).groups).toEqual({ cards: [[SJ, BJ]], count: [2] });
     });
 
     it("a joker tractor is a legal lead and a legal follow to another joker tractor", () => {
@@ -317,7 +317,7 @@ describe("play structure (getPlayStruct)", () => {
     });
 
     it("a single pair of jokers is not a tractor", () => {
-        expect(iplay([SJ, SJ]).struct).toEqual({ cards: [[SJ]], count: [2] });
+        expect(iplay([SJ, SJ]).groups).toEqual({ cards: [[SJ]], count: [2] });
     });
 
     it("sorts the play's own card array as a side effect", () => {
@@ -328,12 +328,12 @@ describe("play structure (getPlayStruct)", () => {
 
     it("handToInfo lists distinct cards weakest first with their counts", () => {
         const info = ihand([H(9), H(3), H(3), S(4)]);
-        expect(info.struct.cards).toEqual([H(3), H(9), S(4)]);
-        expect(info.struct.count).toEqual([2, 1, 1]);
+        expect(info.groups.cards).toEqual([H(3), H(9), S(4)]);
+        expect(info.groups.count).toEqual([2, 1, 1]);
     });
 
     it("an empty play has an empty structure", () => {
-        expect(iplay([]).struct).toEqual({ cards: [], count: [] });
+        expect(iplay([]).groups).toEqual({ cards: [], count: [] });
     });
 });
 
@@ -374,7 +374,7 @@ describe("leading (isPlayValid with an empty lead)", () => {
         expect(lead([H(5), H(5), H(5)])).toBe(false);
     });
 
-    it("rejects a lead that is not one group (use shuai for those)", () => {
+    it("rejects a lead that is not one group (use a throw for those)", () => {
         expect(lead([H(5), H(9)])).toBe(false); // two singles
         expect(lead([H(9), C(3)])).toBe(false); // two suits
         expect(lead([H(5), H(5), H(9)])).toBe(false); // pair plus single
@@ -401,10 +401,10 @@ describe("following a single", () => {
         expect(legal(hand, [H(12)], [D(3)])).toBe(true);
     });
 
-    it("must follow a trump lead with a trump or main-line card", () => {
+    it("must follow a trump lead with a trump or trump-line card", () => {
         const hand = [S(3), H(2), H(14), C(3)];
         expect(legal(hand, [S(9)], [S(3)])).toBe(true);
-        expect(legal(hand, [S(9)], [H(2)])).toBe(true); // off-suit 2 is main line
+        expect(legal(hand, [S(9)], [H(2)])).toBe(true); // off-suit 2 is trump line
         expect(legal(hand, [S(9)], [H(14)])).toBe(false);
     });
 
@@ -575,77 +575,77 @@ describe("isPlayBigger", () => {
     });
 });
 
-describe("isShuaiValid (leading a throw)", () => {
+describe("isThrowValid (leading a throw)", () => {
     const trick: SJComp.IPlay = iplay([]);
 
-    function shuai(play: Card[], hand: Card[], others: Card[][]): boolean {
-        return SJComp.isShuaiValid(iplay(play), trick, ihand(hand), others.map(buildHand), T);
+    function leadThrow(play: Card[], hand: Card[], others: Card[][]): boolean {
+        return SJComp.isThrowValid(iplay(play), trick, ihand(hand), others.map(buildHand), T);
     }
 
     it("is valid when no opponent can beat any component", () => {
         // hearts A K Q is unbeatable once the opponents hold no hearts at all
         const mine = [H(14), H(13), H(12)];
-        expect(shuai(mine, mine, [[C(3)], [D(3)], [S(3)]])).toBe(true);
+        expect(leadThrow(mine, mine, [[C(3)], [D(3)], [S(3)]])).toBe(true);
     });
 
     it("fails when an opponent holds a higher card of the suit", () => {
         const mine = [H(13), H(12)];
-        expect(shuai(mine, mine, [[H(14)]])).toBe(false);
+        expect(leadThrow(mine, mine, [[H(14)]])).toBe(false);
     });
 
     it("fails when an opponent could ruff a plain-suit throw with a trump", () => {
         const mine = [H(14), H(13)];
         // a trump is not "in the suit" for the throw: the engine treats a throw as beatable
         // only by cards in the same line, so this documents the current behaviour
-        expect(shuai(mine, mine, [[S(3)]])).toBe(true);
+        expect(leadThrow(mine, mine, [[S(3)]])).toBe(true);
     });
 
-    it("must be one suit, or entirely main-line", () => {
+    it("must be one suit, or entirely trump-line", () => {
         const mine = [H(14), C(14)];
-        expect(shuai(mine, mine, [[D(3)]])).toBe(false);
+        expect(leadThrow(mine, mine, [[D(3)]])).toBe(false);
         const mains = [S(14), H(2), SJ];
-        expect(shuai(mains, mains, [[D(3)]])).toBe(true);
+        expect(leadThrow(mains, mains, [[D(3)]])).toBe(true);
     });
 
     it("must be a subset of the hand", () => {
-        expect(shuai([H(14), H(13)], [H(14)], [[D(3)]])).toBe(false);
+        expect(leadThrow([H(14), H(13)], [H(14)], [[D(3)]])).toBe(false);
     });
 
     it("a pair component is beaten by a higher pair", () => {
         const mine = [H(14), H(9), H(9)];
-        expect(shuai(mine, mine, [[H(10), H(10)]])).toBe(false);
-        expect(shuai(mine, mine, [[H(13), H(13)]])).toBe(false);
+        expect(leadThrow(mine, mine, [[H(10), H(10)]])).toBe(false);
+        expect(leadThrow(mine, mine, [[H(13), H(13)]])).toBe(false);
     });
 
-    // isBeatable used to start a new "sequence" for any card whose count differed from the
+    // isBeatable used to start a new run for any card whose count differed from the
     // component's, so a lone King counted as beating a pair of nines.
     it("single cards cannot beat a pair component", () => {
         const mine = [H(14), H(9), H(9)];
-        expect(shuai(mine, mine, [[H(13), H(12)]])).toBe(true);
+        expect(leadThrow(mine, mine, [[H(13), H(12)]])).toBe(true);
     });
 
     it("a tractor component is beaten only by a higher tractor", () => {
         const mine = [H(14), H(9), H(9), H(10), H(10)];
-        expect(shuai(mine, mine, [[H(13), H(13), H(12)]])).toBe(true);
-        expect(shuai(mine, mine, [[H(12), H(12), H(13), H(13)]])).toBe(false);
+        expect(leadThrow(mine, mine, [[H(13), H(13), H(12)]])).toBe(true);
+        expect(leadThrow(mine, mine, [[H(12), H(12), H(13), H(13)]])).toBe(false);
     });
 });
 
-describe("isShuaiValid (following a throw)", () => {
-    function followShuai(lead: Card[], hand: Card[], play: Card[]): boolean {
-        return SJComp.isShuaiValid(iplay(play), iplay(lead), ihand(hand), [], T);
+describe("isThrowValid (following a throw)", () => {
+    function followThrow(lead: Card[], hand: Card[], play: Card[]): boolean {
+        return SJComp.isThrowValid(iplay(play), iplay(lead), ihand(hand), [], T);
     }
 
     it("accepts the natural reply: same number of suit cards", () => {
         const lead = [H(14), H(13), H(12)];
         const hand = [H(3), H(4), H(5), C(14)];
-        expect(followShuai(lead, hand, [H(3), H(4), H(5)])).toBe(true);
+        expect(followThrow(lead, hand, [H(3), H(4), H(5)])).toBe(true);
     });
 
     it("rejects a reply that ignores the suit", () => {
         const lead = [H(14), H(13), H(12)];
         const hand = [H(3), H(4), H(5), C(14), C(13), C(12)];
-        expect(followShuai(lead, hand, [C(14), C(13), C(12)])).toBe(false);
+        expect(followThrow(lead, hand, [C(14), C(13), C(12)])).toBe(false);
     });
 
     // A follower who is short in the led suit must dump what they hold and pad with anything
@@ -654,13 +654,13 @@ describe("isShuaiValid (following a throw)", () => {
     it("a short follower may dump their suit and pad with other cards", () => {
         const lead = [H(14), H(13), H(12)];
         const hand = [H(3), C(4), C(5), C(6)];
-        expect(followShuai(lead, hand, [H(3), C(4), C(5)])).toBe(true);
+        expect(followThrow(lead, hand, [H(3), C(4), C(5)])).toBe(true);
     });
 
     it("a follower must play as many cards as the throw", () => {
         const lead = [H(14), H(13), H(12)];
         const hand = [H(3), C(4), C(5), C(6)];
-        expect(followShuai(lead, hand, [H(3)])).toBe(false);
-        expect(followShuai(lead, hand, [H(3), C(4), C(5), C(6)])).toBe(false);
+        expect(followThrow(lead, hand, [H(3)])).toBe(false);
+        expect(followThrow(lead, hand, [H(3), C(4), C(5), C(6)])).toBe(false);
     });
 });
