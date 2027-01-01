@@ -456,6 +456,8 @@ export class Game {
 
         this.state.trump.suit = null; // a suit is only trump for the round it was declared in
 
+        this.clearPlays(); // the last trick of the old round
+
         this.state.discard = []; // the advisor reads this as "cards already seen this round"
     }
 

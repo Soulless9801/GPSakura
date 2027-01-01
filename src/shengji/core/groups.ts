@@ -81,7 +81,19 @@ function* runsFrom(top: CardSet, sets: CardSet[], shape: Shape, stackable: boole
 const toGroup = (run: CardSet[], copies: number): Group => ({ cards: run.map((set) => set.card).reverse(), copies });
 
 /**
- * Find separate groups of all the `wanted` shapes, no card used twice, or null if they do not fit.
+ * A quick check that rules out most hopeless searches: a set of 7 has room for at most 3 groups of 2
+ * or more. `wanted` is largest first.
+ */
+function hasRoom(sets: CardSet[], wanted: Shape[]): boolean {
+    let needed = 0;
+    return wanted.every(({ copies, length }) => {
+        needed += length;
+        return sets.reduce((room, set) => room + Math.floor(set.copies / copies), 0) >= needed;
+    });
+}
+
+/**
+ * Find separate groups of all the `wanted` shapes (largest first), no card used twice, or null if they do not fit.
  *
  * Sets are tried in the order given, so strongest-first sets put the strongest possible group
  * first in the answer, and weakest-first sets spend the cheapest cards. Groups of one shape are
@@ -89,6 +101,7 @@ const toGroup = (run: CardSet[], copies: number): Group => ({ cards: run.map((se
  */
 export function findGroups(sets: CardSet[], wanted: Shape[], stackable: boolean, from = 0): Group[] | null {
     if (wanted.length === 0) {return [];}
+    if (!hasRoom(sets, wanted)) {return null;}
 
     const [shape, ...others] = wanted;
     const isRepeated = others.length > 0 && compareShapes(shape, others[0]) === 0;

@@ -596,10 +596,9 @@ describe("isThrowValid (leading a throw)", () => {
         expect(leadThrow(mine, mine, [[H(14)]])).toBe(false);
     });
 
-    it("fails when an opponent could ruff a plain-suit throw with a trump", () => {
+    it("stands even if an opponent could ruff it", () => {
         const mine = [H(14), H(13)];
-        // a trump is not "in the suit" for the throw: the engine treats a throw as beatable
-        // only by cards in the same line, so this documents the current behaviour
+        // a throw is a bet on its own suit only
         expect(leadThrow(mine, mine, [[S(3)]])).toBe(true);
     });
 

@@ -197,10 +197,12 @@ function generateFollows(hand: Card[], lead: Move, trump: Trump, maxCandidates: 
     if (legal.length > 0) {return legal;}
 
     // none of the cheapest plays gives what is owed: give that, and fill up with the cheapest cards left
-    const given: Card[] = SJComp.giveOwed(ihand, ilead, trump, owed);
-    const rest = toHand(line);
-    for (const card of given) {rest.removeCard(card);}
-    return complete(given, handToCards(rest, trump), followPreference, 1);
+    const replies = SJComp.giveOwed(ihand, ilead, trump, owed).flatMap((given) => {
+        const rest = toHand(line);
+        for (const card of given) {rest.removeCard(card);}
+        return complete(given, handToCards(rest, trump), followPreference, 1);
+    });
+    return [...new Map(replies.map((move) => [moveKey(move), move])).values()];
 }
 
 /** All legal plays from `hand`, either leading (`trick` empty) or answering `trick[0]`. */

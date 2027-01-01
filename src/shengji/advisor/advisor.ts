@@ -81,7 +81,7 @@ function survivalProbability(
 
     const iwin = playInfo(winning, trump);
     const top: Card = iwin.play.cards[iwin.play.cards.length - 1]; // sorted ascending
-    const width: number = Math.max(...iwin.groups.map((group) => group.copies));
+    const width: number = Math.max(...iwin.ihand.sets.map((set) => set.copies));
 
     const leadCard: Card = trick[0][0];
     const ledLineIsTrump: boolean = SJComp.isTrump(leadCard, trump);

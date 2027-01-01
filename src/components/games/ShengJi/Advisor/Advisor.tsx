@@ -431,7 +431,7 @@ export default function Advisor() {
                                 </span>
                                 <span className="advStat">
                                     <span className="advStat__value">{advice.facts.legalMoveCount}</span>
-                                    <span className="advStat__label">legal plays</span>
+                                    <span className="advStat__label">legal plays compared</span>
                                 </span>
                             </div>
 

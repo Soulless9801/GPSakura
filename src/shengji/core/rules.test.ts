@@ -119,16 +119,24 @@ describe("following", () => {
             const first = rng.pick(allCards());
             const line = SJComp.sortCards(allCards().filter((card) => SJComp.isSameLine(card, first, trump)), trump);
             const start = rng.int(0, Math.max(0, line.length - 7));
+            const left = new Map(allCards().map((card) => [cardKey(card), decks]));
+            const take = (card: Card, wanted: number): Card[] => {
+                const inPack = left.get(cardKey(card)) ?? 0;
+                const copies = Math.min(wanted, inPack);
+                left.set(cardKey(card), inPack - copies);
+                return Array<Card>(copies).fill(card);
+            };
             const draw = (size: number): Card[] => {
                 const out: Card[] = [];
                 for (const card of rng.shuffle(line.slice(start, start + 7))) {
-                    const copies = Math.min(rng.int(1, Math.min(decks, 5)), size - out.length);
-                    out.push(...Array<Card>(copies).fill(card));
+                    out.push(...take(card, Math.min(rng.int(1, decks), size - out.length)));
                 }
                 return out;
             };
-            const lead = draw(rng.int(1, 9));
-            const hand = [...draw(rng.int(1, 14)), ...Array.from({ length: lead.length }, () => rng.pick(allCards()))];
+            const lead = draw(rng.int(1, 12));
+            const hand = draw(rng.int(1, 14));
+            while (hand.length < lead.length) {hand.push(...take(rng.pick(allCards()), 1));}
+            for (let extra = 0; extra < 3; extra++) {hand.push(...take(rng.pick(allCards()), 1));}
 
             const ilead = playInfo(lead, trump);
             const ihand = handInfo(hand, trump);
@@ -172,7 +180,7 @@ describe("winning", () => {
         ["an equal largest group does not win", S2, ["H14 H9x2", "S4x2 S3", "S4x2 S14"], 1],
         ["a quad is two pairs", S2, ["H14x2 H12x2", "S3x2 S4x2", "S10x4"], 2],
         ["a quad is never a tractor", S2, ["H13x2 H14x2", "S10x4"], 0],
-        ["the best split counts, not the first", S2, ["H14x3 H12x2", "S3x3 S4x2", "S5x3 S9x2"], 2],
+        ["the best split counts, not the first", S2, ["H14x2 H12 H11", "S9x2 S6 S7", "S3x2 S10x2"], 2],
         ["one higher pair of a set left over", S2, ["H14x2 H9", "S3x2 S4", "S6x3"], 2],
         ["a ruff must be all trumps", S2, ["H14 H13", "S3 C4"], 0],
         ["a discard in another suit never wins", S2, ["H3", "C14"], 0],
@@ -313,6 +321,13 @@ describe("through the game", () => {
         });
     });
 
+    it("the last trick of a round is not still on the table in the next", () => {
+        const { state, play } = table(["H13", "H14", "D3", "D4"], { cardsLeft: 1 });
+        for (const [seat, card] of ["H13", "H14", "D3", "D4"].entries()) {expect(play(seat, card)).toBe(true);}
+        expect(state.round).toBe(2);
+        expect([...state.info.values()].map((info) => info.play)).toEqual([null, null, null, null]);
+    });
+
     it("cards of two suits, or not in the hand, cannot be thrown and cost nothing", () => {
         const { state, throwCards } = table(["H13 C12", "H14 C4", "D3x2", "D4x2"]);
         expect(throwCards(0, "H13 C12")).toBe(false);
@@ -385,22 +400,58 @@ describe("any number of decks and players", () => {
 });
 
 describe("the advisor on large hands", () => {
+    /** how long the slowest answer took, in milliseconds */
+    function timeAdvice(lead: Card[], hand: Card[], trump: Trump): number {
+        const started = performance.now();
+        const advice = analyse({ numPlayers: 8, decks: 8, trump, hand, trick: [lead], seen: [] });
+        expect(advice.problems).toEqual([]);
+        expect(advice.candidates.length, `lead ${moveKey(lead)} hand ${moveKey(hand)}`).toBeGreaterThan(0);
+        return performance.now() - started;
+    }
+
     it("answers any lead in under a second with 8 decks and 50 cards each", () => {
         const rng = new RNG(4242);
-        const line = allCards().filter((card) => SJComp.isTrump(card, S2));
         let slowest = 0;
-        for (let i = 0; i < 150; i++) {
-            const pool = rng.shuffle(line).slice(0, rng.int(4, 18));
-            const draw = (size: number): Card[] =>
-                rng.shuffle(pool).flatMap((card) => Array<Card>(rng.int(1, 8)).fill(card)).slice(0, size);
-            const hand = draw(50);
-            const lead = draw(rng.int(1, hand.length));
-            const started = performance.now();
-            const advice = analyse({ numPlayers: 8, decks: 16, trump: S2, hand, trick: [lead], seen: [] });
-            slowest = Math.max(slowest, performance.now() - started);
-            expect(advice.candidates.length, `lead ${moveKey(lead)} hand ${moveKey(hand)}`).toBeGreaterThan(0);
+        for (let i = 0; i < 80; i++) {
+            const trump: Trump = { suit: rng.pick<Suit | null>(["spades", null]), rank: rng.int(2, 14) as Rank };
+            // Deal the led line first, several copies at a time: long lines full of sets are the hard case.
+            const first = rng.pick(allCards());
+            const inLine = rng.shuffle(allCards().filter((card) => SJComp.isSameLine(card, first, trump)));
+            const others = rng.shuffle(allCards().filter((card) => !SJComp.isSameLine(card, first, trump)));
+            const lead: Card[] = [];
+            const hand: Card[] = [];
+            const leadSize = rng.int(1, 50);
+            for (const card of inLine) {
+                const led = Math.min(rng.int(0, 8), leadSize - lead.length);
+                lead.push(...Array<Card>(led).fill(card));
+                hand.push(...Array<Card>(Math.min(rng.int(0, 8 - led), 50 - hand.length)).fill(card));
+            }
+            for (const card of others) {hand.push(...Array<Card>(Math.min(rng.int(1, 8), 50 - hand.length)).fill(card));}
+            if (lead.length === 0) {lead.push(first);}
+            expect(hand).toHaveLength(50);
+            slowest = Math.max(slowest, timeAdvice(lead, hand, trump));
         }
+
+        // a player with none of the led suit: every discard is legal, and none of them can win
+        const quads = Array.from({ length: 11 }, (_, i) => `H${String(i + 3)}x4`).join(" ");
+        const pairs = ["C", "D", "S"].flatMap((suit) => [3, 4, 6, 7, 9, 10, 12, 13].map((rank) => `${suit}${String(rank)}x2`)).join(" ");
+        slowest = Math.max(slowest, timeAdvice(cards(quads), cards(`${pairs} SJx2`), S2));
+
         expect(slowest).toBeLessThan(1000);
+    });
+
+    it("quickly sees that sets of many sizes do not fit, with 34 decks", () => {
+        const lead = Array.from({ length: 12 }, (_, i) => `H${String(i + 3)}x${String(34 - i)}`).join(" ");
+        const play = `${Array.from({ length: 10 }, (_, i) => `S${String(i + 3)}x34`).join(" ")} SJx2`;
+        const started = performance.now();
+        expect(SJComp.isPlayBigger(playInfo(cards(play), S2), playInfo(cards(lead), S2), S2)).toBe(false);
+        expect(performance.now() - started).toBeLessThan(1000);
+    });
+
+    it("offers the strongest reply as well as the cheapest when it has to build them", () => {
+        const hand = cards("S3 S4x2 S5x2 S6 S7 S8 S11 S12x2 S13x2 S14 H2 C2 D2 S2 SJ BJ");
+        const moves = legalMoves(hand, cards("S9x2 S10x2"), S2);
+        expect(moves).toEqual([cards("S4x2 S5x2"), cards("S12x2 S13x2")]);
     });
 
     it("finds what is owed when none of the cheapest plays gives it", () => {

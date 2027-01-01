@@ -21,7 +21,7 @@ export interface IHand {
 export interface IPlay {
     play: Play;
     ihand: IHand;
-    groups: Group[]; // weakest first
+    readonly groups: Group[]; // weakest first; worked out when first asked for, as most plays never need it
 }
 
 const SUITS: Suit[] = ["spades", "hearts", "diamonds", "clubs", "jokers"];
@@ -43,7 +43,8 @@ export function playToInfo(play: Play, trump: Trump): IPlay {
     const hand = new Hand();
     for (const card of play.cards) {hand.addCard(card);}
     const ihand = handToInfo(hand, trump);
-    return { play, ihand, groups: splitIntoGroups(ihand.sets) };
+    let groups: Group[] | undefined;
+    return { play, ihand, get groups() {return groups ??= splitIntoGroups(ihand.sets);} };
 }
 
 const setsInLine = (ihand: IHand, lead: Card, trump: Trump): CardSet[] =>
@@ -74,9 +75,10 @@ export function getOwed(ihand: IHand, ilead: IPlay, trump: Trump): Shape[] {
     return findOwed(setsInLine(ihand, ilead.play.cards[0], trump), shapesOf(ilead.groups));
 }
 
-/** The cheapest cards in the hand that give everything owed. */
-export function giveOwed(ihand: IHand, ilead: IPlay, trump: Trump, owed: Shape[]): Card[] {
-    return (findGroups(setsInLine(ihand, ilead.play.cards[0], trump), owed, true) ?? []).flatMap(groupCards);
+/** Two ways to give everything owed: with the cheapest cards, and with the strongest. */
+export function giveOwed(ihand: IHand, ilead: IPlay, trump: Trump, owed: Shape[]): Card[][] {
+    const sets = setsInLine(ihand, ilead.play.cards[0], trump);
+    return [sets, [...sets].reverse()].map((order) => (findGroups(order, owed, true) ?? []).flatMap(groupCards));
 }
 
 /**

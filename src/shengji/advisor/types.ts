@@ -63,6 +63,7 @@ export interface Advice {
         /** index into `trick` of the play currently winning, or null when you lead */
         winningPosition: number | null;
         winningSide: "you" | "partner" | "opponent" | null;
+        /** legal plays that were compared; on a large hand, not every legal play is */
         legalMoveCount: number;
     };
     /** anything wrong with the position as entered */
