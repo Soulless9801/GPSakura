@@ -14,6 +14,11 @@ export interface Trump {
     rank: Rank;
 }
 
+/** Identifies a card: two cards with the same key are copies of each other. */
+export function cardKey(card: Card): string {
+    return `${card.suit}:${String(card.rank)}`;
+}
+
 export function pointValue(card: Card): number {
     if (card.rank === 5) {return 5;}
     if (card.rank === 10 || card.rank === 13) {return 10;}

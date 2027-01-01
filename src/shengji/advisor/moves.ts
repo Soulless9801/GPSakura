@@ -13,7 +13,10 @@
 import * as SJCore from "/src/shengji/core/entities";
 import * as SJComp from "/src/shengji/core/comparison";
 
-import { Hand } from "/src/shengji/core/entities";
+import { handToCards } from "/src/shengji/core/convert";
+import { Hand, cardKey } from "/src/shengji/core/entities";
+import { everyGroup, groupCards } from "/src/shengji/core/groups";
+import { positionOf } from "/src/shengji/core/lines";
 
 import type { Card, Move, Rank, Suit, Trump } from "./types";
 
@@ -27,9 +30,7 @@ import type { Card, Move, Rank, Suit, Trump } from "./types";
  */
 export const SUITS: Suit[] = ["spades", "hearts", "diamonds", "clubs"];
 
-export function cardKey(card: Card): string {
-    return `${card.suit}:${String(card.rank)}`;
-}
+export { cardKey };
 
 /** Order-independent identity for a play, so two orderings of the same cards dedupe. */
 export function moveKey(move: Move): string {
@@ -94,60 +95,15 @@ export function strengthOrder(trump: Trump): Map<string, number> {
     return order;
 }
 
-function dedupe(moves: Move[]): Move[] {
-    const seen: Set<string> = new Set<string>();
-    const out: Move[] = [];
-    for (const move of moves) {
-        const key: string = moveKey(move);
-        if (seen.has(key)) {continue;}
-        seen.add(key);
-        out.push(move);
-    }
-    return out;
-}
-
-/** Every well-formed lead: n consecutive cards, each played m times. */
+/** Every single group in the hand. */
 function generateLeads(hand: Card[], trump: Trump): Move[] {
-    const dist: Array<[Card, number]> = distinctCounts(hand);
-    const held: Map<string, number> = new Map(dist.map(([card, n]) => [cardKey(card), n]));
-
-    const cards: Card[] = dist.map(([card]) => card);
-    SJComp.sortCards(cards, trump);
-
-    const moves: Move[] = cards.map((card) => [card]);
-
-    const maxMult: number = dist.reduce((best, [, n]) => Math.max(best, n), 0);
-    for (let m = 2; m <= maxMult; m++) {
-        const eligible: Card[] = cards.filter((card) => (held.get(cardKey(card)) || 0) >= m);
-
-        // split into maximal consecutive chains, so a tractor is a slice of one chain
-        const chains: Card[][] = [];
-        for (const card of eligible) {
-            const last = chains[chains.length - 1];
-            if (chains.length > 0 && SJComp.isCardNext(card, last[last.length - 1], trump)) {last.push(card);}
-            else {chains.push([card]);}
-        }
-
-        for (const chain of chains) {
-            for (let start = 0; start < chain.length; start++) {
-                for (let end = start; end < chain.length; end++) {
-                    const move: Move = [];
-                    for (const card of chain.slice(start, end + 1)) {
-                        for (let copy = 0; copy < m; copy++) {move.push(card);}
-                    }
-                    moves.push(move);
-                }
-            }
-        }
-    }
-
-    return dedupe(moves);
+    return everyGroup(SJComp.handToInfo(toHand(hand), trump).sets).map(groupCards);
 }
 
 /** Cheap cards first, so a trimmed follow list still holds the ordinary "follow small" plays. */
-function followPreference(line: Array<[Card, number]>): Map<string, number> {
+function followPreference(line: Array<[Card, number]>, trump: Trump): Map<string, number> {
     const pref: Map<string, number> = new Map<string, number>();
-    for (const [card] of line) {pref.set(cardKey(card), pointValue(card) * 2.0 + card.rank * 0.1);}
+    for (const [card] of line) {pref.set(cardKey(card), pointValue(card) * 2.0 + positionOf(card, trump) * 0.1);}
     return pref;
 }
 
@@ -163,7 +119,7 @@ function discardPreference(off: Array<[Card, number]>, trump: Trump): Map<string
             (SJComp.isTrump(card, trump) ? 100.0 : 0.0) +
                 pointValue(card) * 3.0 +
                 (suitLength.get(card.suit) || 0) * 0.5 +
-                card.rank * 0.1,
+                positionOf(card, trump) * 0.1,
         );
     }
     return pref;
@@ -172,22 +128,21 @@ function discardPreference(off: Array<[Card, number]>, trump: Trump): Map<string
 /**
  * Every size-`size` multiset drawn from (card, copies available) pairs.
  *
- * With a `budget` the search runs cheapest-first and stops once it is full, so the kept
- * moves are the sensible ones rather than an arbitrary prefix.
+ * The search runs cheapest-first and stops once `budget` is full, so the kept moves are the
+ * sensible ones rather than an arbitrary prefix.
  */
 function multisetCombinations(
     items: Array<[Card, number]>,
     size: number,
-    budget: number | null,
-    prefer: Map<string, number> | null,
+    budget: number,
+    prefer: Map<string, number>,
 ): Move[] {
     if (size <= 0) {return [[]];}
     if (items.length === 0) {return [];}
 
-    const ordered: Array<[Card, number]> = [...items];
-    if (prefer) {
-        ordered.sort((a, b) => (prefer.get(cardKey(a[0])) || 0) - (prefer.get(cardKey(b[0])) || 0));
-    }
+    const ordered: Array<[Card, number]> = [...items].sort(
+        (a, b) => (prefer.get(cardKey(a[0])) || 0) - (prefer.get(cardKey(b[0])) || 0),
+    );
 
     // how many cards are left from index i onwards, to prune hopeless branches
     const suffix: number[] = new Array<number>(ordered.length + 1).fill(0);
@@ -197,7 +152,7 @@ function multisetCombinations(
     const acc: Card[] = [];
 
     const rec = (idx: number, left: number): void => {
-        if (budget !== null && out.length >= budget) {return;}
+        if (out.length >= budget) {return;}
         if (left === 0) {
             out.push([...acc]);
             return;
@@ -210,7 +165,7 @@ function multisetCombinations(
             for (let i = 0; i < take; i++) {acc.push(card);}
             rec(idx + 1, left - take);
             for (let i = 0; i < take; i++) {acc.pop();}
-            if (budget !== null && out.length >= budget) {return;}
+            if (out.length >= budget) {return;}
         }
     };
 
@@ -218,56 +173,34 @@ function multisetCombinations(
     return out;
 }
 
-/** Every legal answer to `lead`, validated by the engine's own `isPlayValid`. */
+/** Legal answers to `lead`, cheapest first, each validated by the engine's own `isPlayValid`. */
 function generateFollows(hand: Card[], lead: Move, trump: Trump, maxCandidates: number): Move[] {
-    const need: number = lead.length;
-    const leadCard: Card = lead[0];
-
-    const line: Array<[Card, number]> = [];
-    const off: Array<[Card, number]> = [];
-    for (const entry of distinctCounts(hand)) {
-        if (SJComp.isSameLine(entry[0], leadCard, trump)) {line.push(entry);}
-        else {off.push(entry);}
-    }
-    const lineTotal: number = line.reduce((sum, [, n]) => sum + n, 0);
-
     const ihand: SJComp.IHand = SJComp.handToInfo(toHand(hand), trump);
     const ilead: SJComp.IPlay = playInfo(lead, trump);
+    const owed = SJComp.getOwed(ihand, ilead, trump);
 
-    const build = (budget: number | null): Move[] => {
-        let cands: Move[];
-        if (lineTotal >= need) {
-            // you can follow the line in full, so every card comes from it
-            cands = multisetCombinations(line, need, budget, followPreference(line));
-        } else {
-            // dump everything you hold in the line, then fill from anything else
-            const forced: Card[] = [];
-            for (const [card, n] of line) {for (let i = 0; i < n; i++) {forced.push(card);}}
-            const fills: Move[] = multisetCombinations(
-                off,
-                need - lineTotal,
-                budget,
-                discardPreference(off, trump),
-            );
-            cands = fills.map((fill) => [...forced, ...fill]);
-        }
+    const line: Card[] = hand.filter((card) => SJComp.isSameLine(card, lead[0], trump));
+    const off: Card[] = hand.filter((card) => !SJComp.isSameLine(card, lead[0], trump));
 
-        const seen: Set<string> = new Set<string>();
-        const out: Move[] = [];
-        for (const cand of cands) {
-            const iplay: SJComp.IPlay = playInfo(cand, trump);
-            if (!SJComp.isPlayValid(iplay, ilead, ihand, trump)) {continue;}
-            const key: string = moveKey(iplay.play.cards);
-            if (seen.has(key)) {continue;}
-            seen.add(key);
-            out.push([...iplay.play.cards]);
-        }
-        return out;
+    // `start`, completed to the size of the lead with cards from `from`
+    const complete = (start: Card[], from: Card[], prefer: typeof followPreference, budget: number): Move[] => {
+        const items = distinctCounts(from);
+        const fills = multisetCombinations(items, lead.length - start.length, budget, prefer(items, trump));
+        return fills.map((fill) => playInfo([...start, ...fill], trump).play.cards);
     };
 
-    const legal: Move[] = build(Math.max(1, maxCandidates));
-    // the trimmed candidate set happened to contain no legal play — redo it in full
-    return legal.length > 0 ? legal : build(null);
+    const budget: number = Math.max(1, maxCandidates);
+    const candidates: Move[] = line.length >= lead.length
+        ? complete([], line, followPreference, budget)
+        : complete(line, off, discardPreference, budget);
+    const legal = candidates.filter((move) => SJComp.isPlayValid(playInfo(move, trump), ilead, ihand, trump, owed));
+    if (legal.length > 0) {return legal;}
+
+    // none of the cheapest plays gives what is owed: give that, and fill up with the cheapest cards left
+    const given: Card[] = SJComp.giveOwed(ihand, ilead, trump, owed);
+    const rest = toHand(line);
+    for (const card of given) {rest.removeCard(card);}
+    return complete(given, handToCards(rest, trump), followPreference, 1);
 }
 
 /** All legal plays from `hand`, either leading (`trick` empty) or answering `trick[0]`. */

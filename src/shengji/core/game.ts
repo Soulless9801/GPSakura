@@ -3,6 +3,7 @@ import * as SJComp from '/src/shengji/core/comparison';
 import * as SJConv from '/src/shengji/core/convert';
 
 import { Deck, Hand } from "/src/shengji/core/entities";
+import { groupCards } from "/src/shengji/core/groups";
 
 import { serialize, deserialize } from "/src/utils/serial";
 
@@ -10,8 +11,6 @@ type Suit = SJCore.Suit;
 type Rank = SJCore.Rank;
 type Trump = SJCore.Trump;
 type Card = SJCore.Card;
-// type Deck = Deck;
-// type Hand = Hand;
 type Play = SJCore.Play;
 
 type IPlay = SJComp.IPlay;
@@ -24,12 +23,11 @@ type PlayerInfo = {
 }
 
 export interface GameState {
-    // deck: Deck
     round: number // current round number, starting from 1
 
     players: string[]
+    decks: number // number of decks in play
     info: Map<string, PlayerInfo> // player name to info mapping
-    // hands: Map<string, Hand> // index corresponds to players
     attackers: number // index of attacking team (0 or 1)
 
     draw: boolean // currently drawing cards
@@ -39,7 +37,6 @@ export interface GameState {
 
     trump: Trump
     otherRank : Rank // trump rank of the other team
-    // kitty: Card[] // cards on the table
 
     turn: number
 
@@ -60,10 +57,18 @@ export interface GameState {
 }
 
 // Bump this whenever the saved fields change: a game saved in another format is treated as no game.
-const FORMAT_VERSION = 1;
+const FORMAT_VERSION = 2;
+
+// A thrower whose throw is beaten gives the other team this many points.
+const THROW_PENALTY = 20;
 
 function nullPlay(): Play {
     return { cards: [], suit: null };
+}
+
+/** The kitty is the smallest of at least 4 cards per deck that leaves the other cards dealing out evenly. */
+function cardsPerPlayer(players: number, decks: number): number {
+    return Math.floor(decks * (54 - 4) / players);
 }
 
 export class Game {
@@ -73,24 +78,12 @@ export class Game {
     private deck: Deck;
     private kitty: Card[];
 
-    private static cardsPerPlayer = 25; // cards per player
-    private static minPlayers = 2; 
-    private static maxPlayers = 8;
-
     constructor(state: GameState, hands: Map<string, Hand>, deck: Deck, kitty: Card[]) {
         this.state = state;
         this.hands = hands;
         this.deck = deck;
         this.kitty = kitty;
     }
-
-    // private static find(arr: string[] | null, target: string | null): number {
-    //     if (!arr || !target) return -1;
-    //     for (let i = 0; i < arr.length; i++) {
-    //         if (arr[i] === target) return i;
-    //     }
-    //     return -1;
-    // }
 
     static deserializeGame(game: string): Game | null {
 
@@ -108,14 +101,7 @@ export class Game {
         const hands_true = new Map<string, Hand>();
         for (const [key, value] of hands.entries()) {hands_true.set(key, SJCore.Hand.deserialize(value));}
 
-        // const rawHands = deserialize(hands) as Map<string, { cards: Map<Suit, Map<Rank, number>> }>;
         return new Game(state, hands_true, SJCore.Deck.deserialize(deck), kitty);
-        // return new Game(
-        //     deserialize(state) as GameState,
-        //     new Map(Array.from(rawHands.entries(), ([player, hand]) => [player, Hand.deserialize(hand)])),
-        //     Deck.deserialize(deserialize(deck) as { cards: Card[] }),
-        //     deserialize(kitty) as Card[]
-        // );
     }
 
     serializeGame(): string {
@@ -130,15 +116,16 @@ export class Game {
 
     // this.state logic methods
 
-    initializeGame(players: string[], users: string[]) {
+    initializeGame(players: string[], users: string[], decks: number = players.length / 2) {
 
-        if (players.length < Game.minPlayers || players.length % 2 === 1 || players.length > Game.maxPlayers) {return null;}
-    
+        if (players.length < 2 || players.length % 2 === 1 || !Number.isInteger(decks)) {return null;}
+        if (cardsPerPlayer(players.length, decks) < 1) {return null;} // not enough cards to go round
+
         this.state = {
-            // deck: SJCore.initializeDeck(players.length / 2),
             round: 1,
 
             players,
+            decks,
             info: new Map(players.map((p, i) => [p, { index: i, username: users[i], play: null }])),
             attackers: 0,
 
@@ -149,7 +136,6 @@ export class Game {
 
             trump: { suit: null, rank: 2 },
             otherRank : 2,
-            // kitty: [],
 
             turn: 0,
 
@@ -170,7 +156,7 @@ export class Game {
         }
 
         this.hands = new Map(players.map(p => [p, new Hand()]));
-        this.deck = new Deck(players.length / 2);
+        this.deck = new Deck(decks);
         this.kitty = [];
         
         return this;
@@ -222,7 +208,7 @@ export class Game {
         this.state.turn = (this.state.turn + 1) % this.state.players.length;
 
         if (this.state.turn === (this.state.round === 1 ? 0: this.state.dealer)) {
-            if (this.state.cardsLeft === Game.cardsPerPlayer) {
+            if (this.state.cardsLeft === cardsPerPlayer(this.state.players.length, this.state.decks)) {
                 this.finishDraw();
             }
         }
@@ -254,9 +240,10 @@ export class Game {
             const joker_s : number = hand.countCard({ suit: "jokers", rank: 1 });
             const joker_b : number = hand.countCard({ suit: "jokers", rank: 2 });
 
-            if ((Math.max(joker_s, joker_b) === this.state.players.length / 2) || 
-                (joker_s >= this.state.players.length / 4 && joker_b >= this.state.players.length / 4)) {
-                return this.setTrump(playerInfo.index, this.state.players.length / 2, "jokers");
+            // every copy of one joker, or at least half the copies of each
+            const { decks } = this.state;
+            if (Math.max(joker_s, joker_b) === decks || Math.min(joker_s, joker_b) >= decks / 2) {
+                return this.setTrump(playerInfo.index, decks, "jokers");
             }
 
             return false;
@@ -308,42 +295,53 @@ export class Game {
         return true;
     }
 
+    /** Lead a single group, or follow. */
     tryPlay(player: string, play: Play) : boolean {
+        return this.playCards(player, play, false);
+    }
 
-        if (this.state.over || this.state.draw || this.state.exchangingKitty) {return false;} // this.state is already over
+    /** Lead several groups at once, or follow. */
+    tryThrow(player: string, play: Play) : boolean {
+        return this.playCards(player, play, true);
+    }
+
+    private playCards(player: string, play: Play, throwing: boolean) : boolean {
+
+        if (this.state.over || this.state.draw || this.state.exchangingKitty) {return false;}
         const playerInfo = this.state.info.get(player);
         if (!playerInfo || playerInfo.index !== this.state.turn) {return false;}
-
-        if (this.state.isThrow) {return this.tryThrow(player, play);} // answering a throw
 
         if (play.cards.length === 0) {return false;} // must play at least one card
 
         const hand = this.hands.get(player);
         if (!hand) {return false;} // should never happen
 
+        const { trump } = this.state;
+        const leading = this.state.turn === this.state.leader;
+        const ihand : IHand = SJComp.handToInfo(hand, trump);
+        const ilead : IPlay = SJComp.playToInfo(leading ? nullPlay() : this.getPlay(this.state.leader), trump);
+        let iplay : IPlay = SJComp.playToInfo(play, trump);
 
-        if (this.state.turn === this.state.leader) { // start of a new trick, reset plays
-            for (const player of this.state.players){
-                const pInfo = this.state.info.get(player);
-                if (pInfo) {pInfo.play = null;}
+        if (leading && throwing && iplay.groups.length > 1) {
+            if (!SJComp.isThrowValid(iplay, ihand, trump)) {return false;}
+
+            const others = [...this.hands].filter(([name]) => name !== player).map(([, other]) => other);
+            const beaten = SJComp.getBeatenGroup(iplay, others, trump);
+            if (beaten) { // only the beaten group is played, and the trick goes on from there
+                iplay = SJComp.playToInfo({ cards: groupCards(beaten), suit: null }, trump);
+                const thrower_attacks = playerInfo.index % 2 === this.state.attackers;
+                this.state.score += thrower_attacks ? -THROW_PENALTY : THROW_PENALTY;
             }
-        }
+            this.state.isThrow = !beaten;
+        } else if (!SJComp.isPlayValid(iplay, ilead, ihand, trump)) {return false;}
 
-        const winning : Play = this.state.info.get(this.state.players[this.state.winner])?.play || nullPlay();
+        if (leading) {this.clearPlays();}
 
+        const iwinning : IPlay = SJComp.playToInfo(leading ? nullPlay() : this.getPlay(this.state.winner), trump);
+        if (SJComp.isPlayBigger(iplay, iwinning, trump, ilead)) {this.state.winner = playerInfo.index;}
 
-        const iplay : IPlay = SJComp.playToInfo(play, this.state.trump);
-        const iwinning : IPlay = SJComp.playToInfo(winning, this.state.trump);
-        const ihand : IHand = SJComp.handToInfo(hand, this.state.trump);
-
-        if (!SJComp.isPlayValid(iplay, iwinning, ihand, this.state.trump)) {return false;}
-
-
-        playerInfo.play = play;
-
-        if (SJComp.isPlayBigger(iplay, iwinning, this.state.trump)) {this.state.winner = playerInfo.index;}
-
-        for (const card of play.cards) {
+        playerInfo.play = iplay.play;
+        for (const card of iplay.play.cards) {
             hand.removeCard(card);
             this.state.points += SJCore.pointValue(card);
         }
@@ -355,57 +353,13 @@ export class Game {
         return true;
     }
 
-    tryThrow(player: string, play: Play) : boolean {
-        
-        if (this.state.over || this.state.draw || this.state.exchangingKitty) {return false;} // this.state is already over
-        const playerInfo = this.state.info.get(player);
-        if (!playerInfo || playerInfo.index !== this.state.turn) {return false;}
+    /** What the player in this seat has put down this trick. */
+    private getPlay(seat: number) : Play {
+        return this.state.info.get(this.state.players[seat])?.play ?? nullPlay();
+    }
 
-
-        if (play.cards.length === 0) {return false;} // must play at least one card
-
-        const hand = this.hands.get(player);
-        if (!hand) {return false;} // should never happen
-
-        if (this.state.turn === this.state.leader) {
-            for (const player of this.state.players){
-                const pInfo = this.state.info.get(player);
-                if (pInfo) {pInfo.play = null;}
-            }
-        }
-
-        const winning : Play = this.state.info.get(this.state.players[this.state.winner])?.play || nullPlay();
-
-        const hands : Hand[] = [];
-        
-        for (const [key, value] of this.hands){
-            if (key === player) {continue;}
-            hands.push(value);
-        }
-
-
-        const iplay : IPlay = SJComp.playToInfo(play, this.state.trump);
-        const iwinning : IPlay = SJComp.playToInfo(winning, this.state.trump);
-        const ihand : IHand = SJComp.handToInfo(hand, this.state.trump);
-
-        if (!SJComp.isThrowValid(iplay, iwinning, ihand, hands, this.state.trump)) {return false;}
-
-        if (this.state.turn === this.state.leader) {this.state.isThrow = true;}
-
-        playerInfo.play = play;
-
-        if (SJComp.isPlayBigger(iplay, iwinning, this.state.trump)) {this.state.winner = playerInfo.index;}
-
-        for (const card of play.cards) {
-            hand.removeCard(card);
-            this.state.points += SJCore.pointValue(card);
-        }
-
-        this.state.turn = (this.state.turn + 1) % this.state.players.length;
-
-        if (this.state.turn === this.state.leader) {this.endTrick();}
-
-        return true;
+    private clearPlays() : void {
+        for (const info of this.state.info.values()) {info.play = null;}
     }
 
     private endTrick() : void {
@@ -417,7 +371,7 @@ export class Game {
 
         this.state.points = 0;
 
-        const winning : Play = this.state.info.get(this.state.players[this.state.winner])?.play || nullPlay();
+        const winning : Play = this.getPlay(this.state.winner);
 
         this.state.cardsLeft -= winning.cards.length;
 
@@ -459,7 +413,7 @@ export class Game {
         this.state.score += kitty * kittyMultiplier;
 
 
-        const decks : number = this.state.players.length / 2;
+        const { decks } = this.state;
 
         if (this.state.score >= decks * 40) { // attacker win
             this.swapTeams();
@@ -470,7 +424,7 @@ export class Game {
         } else { // defender win
             this.state.trump.rank++;
             if (this.state.score < decks * 20) {this.state.trump.rank++;}
-            if (this.state.score === 0) {this.state.trump.rank++;}
+            if (this.state.score <= 0) {this.state.trump.rank++;} // throw penalties can take it below 0
             this.state.dealer += 2;
         }
 
@@ -482,7 +436,7 @@ export class Game {
         
         this.state.cardsLeft = 0;
 
-        this.deck = new Deck(this.state.players.length / 2); // reset deck
+        this.deck = new Deck(this.state.decks); // reset deck
 
         for (const player of this.state.players) {this.hands.set(player, new Hand());} // reset hands
 
@@ -535,6 +489,7 @@ export function baseGame(): Game {
     const state: GameState = {
         round: 1,
         players: [],
+        decks: 1,
         info: new Map(),
         attackers: 0,
         draw: true,

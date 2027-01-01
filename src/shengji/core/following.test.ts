@@ -55,8 +55,8 @@ function subsets(hand: Card[], size: number): Card[][] {
  *  1. play exactly as many cards as were led, all from the hand;
  *  2. follow the line: if you hold at least that many cards in the led line, play only those;
  *     if you hold fewer, play all of them and fill with anything;
- *  3. (pair lead) if you hold a true pair in the line, play a pair. House rule: a triple is not
- *     a true pair, so you are never forced to break one up. A pair or a quad is.
+ *  3. (pair lead) if you hold a true pair in the line, play a pair. House rule: a larger set is
+ *     not a true pair, so you are never forced to break one up.
  */
 function oracle(hand: Card[], lead: Card[], play: Card[], trump: Trump): boolean {
     if (play.length !== lead.length) {return false;}
@@ -81,7 +81,7 @@ function oracle(hand: Card[], lead: Card[], play: Card[], trump: Trump): boolean
     }
 
     if (lead.length === 2 && suitCards.length >= 2) {
-        const hasTruePair = [...counts(suitCards).values()].some((n) => n % 2 === 0);
+        const hasTruePair = [...counts(suitCards).values()].some((n) => n === 2);
         if (hasTruePair && !(play[0].suit === play[1].suit && play[0].rank === play[1].rank)) {return false;}
     }
 
@@ -122,8 +122,8 @@ describe("following a single or a pair (compared with an independent oracle)", (
             if (lead.length > hand.length) {continue;}
 
             const handCounts = [...counts(hand.filter((c) => SJComp.isSameLine(c, lead[0], trump))).values()];
-            if (leadPair && handCounts.some((n) => n === 2 || n === 4)) {pairs++;}
-            if (leadPair && handCounts.some((n) => n === 3)) {triples++;}
+            if (leadPair && handCounts.some((n) => n === 2)) {pairs++;}
+            if (leadPair && handCounts.some((n) => n > 2)) {triples++;}
 
             for (const play of subsets(hand, lead.length)) {
                 checked++;
@@ -150,10 +150,10 @@ describe("pair following rules, case by case", () => {
         expect(legal(hand, lead, [H(3), H(9)])).toBe(false);
     });
 
-    it("a quad is two pairs: any of its pairs answers, loose cards do not", () => {
+    it("a quad may give a pair, but like a triple it need not be split", () => {
         const hand = [H(5), H(5), H(5), H(5), H(9)];
         expect(legal(hand, lead, [H(5), H(5)])).toBe(true);
-        expect(legal(hand, lead, [H(5), H(9)])).toBe(false);
+        expect(legal(hand, lead, [H(5), H(9)])).toBe(true);
     });
 
     // House rule (decided by the repository owner): a triple is never forced to be broken up
@@ -214,8 +214,8 @@ describe("no hand is ever left without a legal reply", () => {
 
             const followerHand = randomHand(rng, rng.int(lead.length, 12), copies);
             const replies = legalMoves(followerHand, lead, trump);
-            const info = playInfo(lead, trump).groups;
-            structures.add(`${String(info.cards[0].length)}x${String(info.count[0])}`);
+            const [group] = playInfo(lead, trump).groups;
+            structures.add(`${String(group.cards.length)}x${String(group.copies)}`);
 
             expect(
                 replies.length,

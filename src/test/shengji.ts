@@ -37,10 +37,10 @@ export interface Table {
 }
 
 /** A freshly initialised game with everyone seated and nothing drawn. */
-export function newTable(count = 4): Table {
+export function newTable(count = 4, decks?: number): Table {
     const game = baseGame();
     const players = playerNames(count);
-    game.initializeGame(players, players.map((p) => p.toUpperCase()));
+    game.initializeGame(players, players.map((p) => p.toUpperCase()), decks);
     return { game, players, state: game.getState() };
 }
 
@@ -81,7 +81,7 @@ export interface RoundLog {
 }
 
 /** Play random legal moves until the round counter moves on (or `limit` plays pass). */
-export function playRound(table: Table, rng: RNG, limit = 400): RoundLog {
+export function playRound(table: Table, rng: RNG, limit = Infinity): RoundLog {
     const { game, players, state } = table;
     const startRound = state.round;
     const log: RoundLog = { plays: 0, rejected: 0, trickPoints: [], played: [] };
@@ -93,8 +93,8 @@ export function playRound(table: Table, rng: RNG, limit = 400): RoundLog {
 
         const cards = handToCards(hand, state.trump);
         const leading = state.turn === state.leader;
-        const winningPlay = state.info.get(players[state.winner])?.play;
-        const moves = legalMoves(cards, leading ? null : (winningPlay?.cards ?? null), state.trump);
+        const leadPlay = state.info.get(players[state.leader])?.play;
+        const moves = legalMoves(cards, leading ? null : (leadPlay?.cards ?? null), state.trump);
         if (moves.length === 0) {
             log.rejected++;
             break;

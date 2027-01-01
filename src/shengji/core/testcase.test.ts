@@ -81,11 +81,27 @@ describe("genTestCase", () => {
         }
     });
 
+    it("the lead is always one group, with the same cards in every copy", () => {
+        const suits = new Set<string>(); // of the trump-rank cards that follow the trump ace
+        for (let i = 0; i < 20_000; i++) {
+            const { ilead, trump } = at(1_600_000_000_000 + i * 54_321);
+            expect(ilead.groups, JSON.stringify(ilead.play.cards)).toHaveLength(1);
+            const { cards } = ilead.groups[0];
+            const ace = cards.findIndex((c) => c.suit === trump.suit && c.rank === (trump.rank === 14 ? 13 : 14));
+            if (ace >= 0 && ace + 1 < cards.length) {
+                expect(cards[ace + 1].rank).toBe(trump.rank);
+                expect(cards[ace + 1].suit).not.toBe(trump.suit);
+                suits.add(cards[ace + 1].suit);
+            }
+        }
+        expect(suits.size).toBeGreaterThan(1);
+    });
+
     it("the information blocks describe the same cards as the plays", () => {
         const t = at(1_650_000_000_000);
-        expect(t.ihand.groups.cards.length).toBeGreaterThan(0);
+        expect(t.ihand.sets.length).toBeGreaterThan(0);
         let total = 0;
-        for (const n of t.ilead.groups.count) {total += n;}
+        for (const group of t.ilead.groups) {total += group.copies;}
         expect(total).toBeGreaterThan(0);
     });
 });

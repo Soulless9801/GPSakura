@@ -211,7 +211,7 @@ function GameInfo({ identity, roomId, team, game, missing }: { identity: Identit
         }
         const pos: SJAdvt.Position = {
             numPlayers: game.players.length,
-            decks: game.players.length / 2,
+            decks: game.decks,
             trump: game.trump,
             hand: SJConv.handToCards(hand, game.trump),
             trick: tricks,

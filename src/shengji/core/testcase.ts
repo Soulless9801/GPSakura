@@ -1,249 +1,91 @@
-import * as SJCore from "/src/shengji/core/entities";
 import * as SJComp from "/src/shengji/core/comparison"
 
-import { Deck, Hand } from "/src/shengji/core/entities";
+import { Deck, Hand, validateCard } from "/src/shengji/core/entities";
 
 import RNG from '/src/entities/rng';
 
-type Suit = SJCore.Suit;
-type Rank = SJCore.Rank;
-type Trump = SJCore.Trump;
-type Card = SJCore.Card;
-// type Deck = Deck;
-// type Hand = Hand;
-type Play = SJCore.Play;
-
-type IPlay = SJComp.IPlay;
-type IHand = SJComp.IHand;
+import type { Card, Play, Rank, Suit, Trump } from "/src/shengji/core/entities";
 
 // OBJECT
 export interface TestCase {
-    ihand: IHand;
-    ilead: IPlay;
-    iplay: IPlay;
+    ihand: SJComp.IHand;
+    ilead: SJComp.IPlay;
+    iplay: SJComp.IPlay;
     trump: Trump;
 }
 
-
-// class RNG {
-//     private state: number;
-
-//     constructor(seed: number) {
-//         this.state = seed;
-//     }
-
-//     next(): number {
-//         // xorshift32
-//         let x = this.state;
-//         x ^= x << 13;
-//         x ^= x >> 17;
-//         x ^= x << 5;
-//         this.state = x;
-//         return (x >>> 0) / 2 ** 32;
-//     }
-
-//     int(min: number, max: number): number {
-//         return Math.floor(this.next() * (max - min + 1)) + min;
-//     }
-
-//     pick<T>(arr: T[]): T {
-//         return arr[this.int(0, arr.length - 1)];
-//     }
-
-//     chance(p: number): boolean {
-//         return this.next() < p;
-//     }
-// }
-
-// TYPES
-const SUITS = ["spades", "hearts", "diamonds", "clubs", "jokers"] as Suit[];
+const PLAIN_SUITS: Suit[] = ["spades", "hearts", "diamonds", "clubs"];
 const RANKS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] as Rank[];
 
-// CARD FUNCTIONS
-
-// get card from data, return null if invalid
-function getCardFromData(data: number[], suit: Suit, trump: Trump): Card | null {
-    const card : Card = { suit, rank: data[3] as Rank };
-
-    if (data[1] === 1) {card.rank = trump.rank;}
-    if (trump.suit && data[2] === 1) {card.suit = trump.suit;}
-
-    if (data[1] === 1 && data[2] === 0) { // randomly pick an off-suit trump-rank card
-        if (card.suit === trump.suit) {
-            let val : boolean = card.suit !== trump.suit;
-            while (val) {
-                card.suit = RNG.prototype.pick<Suit>(SUITS);
-                val = card.suit !== "jokers" && card.suit === trump.suit;
-            }
-        }
-    }
-
-    if (data[0] === 1) {card.suit = "jokers";}
-
-    if (SJCore.validateCard(card)) {return card;}
-    return null;
-}
-
-// get next card
-function getNextCard(card: Card | null, trump: Trump): Card | null {
-    if (!card) {return null;}
-    const data : number[] | null = SJComp.getNextCardData(card, trump);
-    if (!data) {return null;}
-    return getCardFromData(data, card.suit, trump);
-}
-
-// generate random valid card
-function genCard(rng: RNG) : Card {
-
-    const card : Card = {
-        suit: rng.pick<Suit>(SUITS),
-        rank: rng.pick<Rank>(RANKS)
-    };
-
-    let val : boolean = SJCore.validateCard(card);
-
-    while (!val) {
-        card.suit = rng.pick<Suit>(SUITS);
-        card.rank = rng.pick<Rank>(RANKS);
-
-        val = SJCore.validateCard(card);
-    }
-
-    return card
-}
-
+const CARDS: Card[] = [...PLAIN_SUITS, "jokers" as Suit]
+    .flatMap((suit) => RANKS.map((rank) => ({ suit, rank })))
+    .filter(validateCard);
 
 // GENERATION
 
-// generate a random valid trump: a plain suit and a real rank (2..14, never a joker's rank)
+/** A plain suit and a real rank (2 to 14, never a joker's rank). */
 function randomTrump(rng: RNG): Trump {
-
-    const plainSuits = SUITS.filter(suit => suit !== "jokers");
-
-    return {
-        suit: rng.pick<Suit>(plainSuits),
-        rank: rng.int(2, 14) as Rank
-    };
+    return { suit: rng.pick(PLAIN_SUITS), rank: rng.int(2, 14) as Rank };
 }
 
-// generates a trick, any suit if suit is null, otherwise must be the specified suit
-function randomSet(rng: RNG, suit: Suit | null): Play {
-
-    const kindroll = rng.next();
-
-    let card : Card = genCard(rng);
-
-    let val : boolean = suit === null || card.suit === suit;
-
-    while (!val) {
-        card = genCard(rng);
-        val = card.suit === suit;
-    }   
-
-    const play: Play = { cards: [card], suit: card.suit };
-
-    if (kindroll > 0.2) {play.cards.push(card);}    
-    if (kindroll > 0.5) {play.cards.push(card);}
-
-    return play;
+/** One to three copies of a card, from the given suit if there is one. */
+function randomSet(rng: RNG, suit: Suit | null): Card[] {
+    const roll = rng.next();
+    const copies = roll > 0.5 ? 3 : roll > 0.2 ? 2 : 1;
+    const card = rng.pick(CARDS.filter((c) => suit === null || c.suit === suit));
+    return Array<Card>(copies).fill(card);
 }
 
-// generate a random play
+/** A card one position higher, or null at the top of the line. Off-suit trump-rank cards share a position, so there can be a choice. */
+function nextCard(rng: RNG, card: Card, trump: Trump): Card | null {
+    const next = CARDS.filter((c) => SJComp.isCardNext(c, card, trump));
+    return next.length > 0 ? rng.pick(next) : null;
+}
+
+/** A single group: a set, or a tractor of up to three sets. */
 function randomLeadPlay(rng: RNG, trump: Trump): Play {
 
-    const trick : Play = randomSet(rng, null);
+    const set = randomSet(rng, null);
+    const roll = rng.next();
+    const length = set.length === 1 ? 1 : roll > 0.5 ? 3 : roll > 0.2 ? 2 : 1;
 
-    if (trick.cards.length === 1) {return trick;}
-
-    let run_length : number = 1;
-    const run_rng = rng.next();
-
-    if (run_rng > 0.2) {run_length++;}
-    if (run_rng > 0.5) {run_length++;}
-
-    if (run_length === 1) {return trick;}
-
-    const play: Play = { cards: [], suit: trick.suit };
-
-    for (const card of trick.cards){
-        play.cards.push(card);
-        let nxt : Card | null = card;
-        for (let i = 1; i < run_length; i++) {
-            nxt = getNextCard(nxt, trump); // just in case
-            if (!nxt) {break;}
-            play.cards.push(nxt);
-        }
+    const run: Card[] = [set[0]];
+    while (run.length < length) {
+        const next = nextCard(rng, run[run.length - 1], trump);
+        if (!next) {break;} // the top of the line: a shorter tractor
+        run.push(next);
     }
 
-    return play;
+    return { cards: run.flatMap((card) => Array<Card>(set.length).fill(card)), suit: set[0].suit };
 }
 
-// generates a random play and hand to "follow" a lead
-function randomFollowPlay(rng: RNG, ilead: IPlay, trump: Trump): { play: Play, hand: Hand } {
+/** A random answer to a lead, legal or not, and a hand that holds it. */
+function randomFollowPlay(rng: RNG, ilead: SJComp.IPlay, trump: Trump): { play: Play, hand: Hand } {
 
-    const deck : Deck = new Deck(1);
-    const hand : Hand = new Hand();
+    const [{ cards: led, copies }] = ilead.groups;
+    const play: Play = { cards: [], suit: ilead.play.suit };
 
-    const extra : number = 8; // extra cards
+    let last: Card | null = null;
+    for (let i = 0; i < led.length; i++) {
+        const next: Card | null = last && nextCard(rng, last, trump);
+        let set: Card[];
+        if (next && rng.chance(0.8)) {set = Array<Card>(copies).fill(next);} // make a tractor
+        else {
+            do {set = randomSet(rng, play.suit);} while (set.length > copies);
+        }
+        play.cards.push(...set);
+        last = set[0];
+    }
+    while (play.cards.length < ilead.play.cards.length) {play.cards.push(rng.pick(CARDS));}
 
-    for (let i = 0; i < extra; i++) {
+    // the hand is the play and eight more cards, some of them several times
+    const hand = new Hand();
+    for (const card of play.cards) {hand.addCard(card);}
+    const deck = new Deck(1, rng.int(1, 1_000_000));
+    for (let i = 0; i < 8; i++) {
         const card = deck.draw();
-        const card_rng = rng.next();
-        if (card) {
-            hand.addCard(card);
-            if (card_rng > 0.5) {hand.addCard(card);}
-            if (card_rng > 0.8) {hand.addCard(card);}
-        }
-    }
-
-    const lead = ilead.play;
-    const lead_groups = ilead.groups;
-
-    // console.log(lead_groups);
-
-    const n : number = lead_groups.cards[0].length;
-    const m : number = lead_groups.count[0];
-
-    // console.log(ilead);
-
-    const play : Play = { cards: [], suit: lead.suit };
-
-    let nxt : Card | null = null;
-    
-    for (let i = 0; i < n; i++){
-
-        const next_rng = rng.next();
-        nxt = getNextCard(nxt, trump);
-
-        let trick : Play = { cards: [], suit: play.suit };
-
-        if (nxt && next_rng > 0.2) { // make tractor
-            for (let j = 0; j < m; j++) {
-                trick.cards.push(nxt);
-            }
-        } else {
-            trick = randomSet(rng, play.suit);
-
-            let val : boolean = trick.cards.length <= m;
-
-            while (!val) {
-                trick = randomSet(rng, play.suit);
-                val = trick.cards.length <= m;
-            }
-
-            nxt = trick.cards[0];
-        }
-
-        for (const card of trick.cards) {
-            play.cards.push(card);
-            hand.addCard(card); // ensure the play cards are in hand
-        }
-    }
-
-    while (play.cards.length < lead.cards.length) {
-        const card = genCard(rng);
-        play.cards.push(card);
-        hand.addCard(card); // ensure the play cards are in hand
+        const roll = rng.next();
+        for (let copies = roll > 0.8 ? 3 : roll > 0.5 ? 2 : 1; card && copies > 0; copies--) {hand.addCard(card);}
     }
 
     return { play, hand };
@@ -251,29 +93,16 @@ function randomFollowPlay(rng: RNG, ilead: IPlay, trump: Trump): { play: Play, h
 
 export function genTestCase(): TestCase {
 
-    const seed = Date.now();
-
-    // console.log("Seed:", seed); // feedback purposes
-
-    const rng : RNG = new RNG(seed);
+    const rng : RNG = new RNG(Date.now());
 
     const trump : Trump = randomTrump(rng);
-
-    // console.log("Trump:", trump);
-
-    const lead : Play = randomLeadPlay(rng, trump);
-    // console.log("Lead:", lead);
-    const ilead = SJComp.playToInfo(lead, trump);
-
-    const play_hand : { play: Play, hand: Hand } = randomFollowPlay(rng, ilead, trump);
-
-    const iplay = SJComp.playToInfo(play_hand.play, trump);
-    const ihand = SJComp.handToInfo(play_hand.hand, trump);
+    const ilead = SJComp.playToInfo(randomLeadPlay(rng, trump), trump);
+    const { play, hand } = randomFollowPlay(rng, ilead, trump);
 
     return {
-        ihand,
+        ihand: SJComp.handToInfo(hand, trump),
         ilead,
-        iplay,
+        iplay: SJComp.playToInfo(play, trump),
         trump
     }
 

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { allCards } from "/src/shengji/advisor/moves";
+
 import * as SJComp from "./comparison";
 import { Hand } from "./entities";
 import type { Card, Rank, Suit, Trump } from "./entities";
@@ -172,7 +174,9 @@ describe("tiny helpers", () => {
     });
 });
 
-describe("getNextCardData / isCardNext", () => {
+describe("isCardNext", () => {
+    const deck = allCards();
+
     it("steps through a plain suit, skipping the trump rank", () => {
         const T3: Trump = { suit: "spades", rank: 3 };
         expect(SJComp.isCardNext(H(4), H(2), T3)).toBe(true); // 3 is skipped
@@ -182,7 +186,7 @@ describe("getNextCardData / isCardNext", () => {
     });
 
     it("steps from a plain ace to nothing", () => {
-        expect(SJComp.getNextCardData(H(14), T)).toBeNull();
+        expect(deck.some((c) => SJComp.isCardNext(c, H(14), T))).toBe(false);
         expect(SJComp.isCardNext(C(3), H(14), T)).toBe(false);
     });
 
@@ -191,16 +195,17 @@ describe("getNextCardData / isCardNext", () => {
         expect(SJComp.isCardNext(C(2), S(14), T)).toBe(true); // any off-suit 2 follows the A
         expect(SJComp.isCardNext(S(2), H(2), T)).toBe(true);
         expect(SJComp.isCardNext(SJ, S(2), T)).toBe(true);
-        expect(SJComp.getNextCardData(BJ, T)).toBeNull();
+        expect(SJComp.isCardNext(BJ, SJ, T)).toBe(true);
+        expect(deck.some((c) => SJComp.isCardNext(c, BJ, T))).toBe(false);
     });
 
     it("the small joker is followed by the big joker when the trump rank is not 2", () => {
         const T7: Trump = { suit: "spades", rank: 7 };
         expect(SJComp.isCardNext(BJ, SJ, T7)).toBe(true);
-        expect(SJComp.getNextCardData(SJ, T7)).toEqual([1, 0, 0, 2]);
+        expect(deck.filter((c) => SJComp.isCardNext(c, SJ, T7))).toEqual([BJ]);
     });
 
-    // getNextCardData used to bump the joker rank (1 -> 2) and then "skip the trump rank", which
+    // The step to the next card used to bump the joker rank (1 -> 2) and then "skip the trump rank", which
     // for trump rank 2 bumped it again to 3. Round 1 always has trump rank 2, so a joker
     // tractor (SJ SJ BJ BJ) was not recognised in the opening round.
     it.each([
@@ -240,7 +245,7 @@ describe("getNextCardData / isCardNext", () => {
 
     it("works when the trump rank is the ace", () => {
         const TA: Trump = { suit: "spades", rank: 14 };
-        expect(SJComp.getNextCardData(H(13), TA)).toBeNull(); // K is the top of the plain suit
+        expect(deck.some((c) => SJComp.isCardNext(c, H(13), TA))).toBe(false); // K is the top of the plain suit
         expect(SJComp.isCardNext(H(14), S(13), TA)).toBe(true);
     });
 
@@ -249,57 +254,56 @@ describe("getNextCardData / isCardNext", () => {
     });
 });
 
-describe("play structure (getGroups)", () => {
+describe("play structure (splitIntoGroups)", () => {
     it("reads a single", () => {
-        expect(iplay([H(5)]).groups).toEqual({ cards: [[H(5)]], count: [1] });
+        expect(iplay([H(5)]).groups).toEqual([{ cards: [H(5)], copies: 1 }]);
     });
 
     it("reads a pair", () => {
-        expect(iplay([H(5), H(5)]).groups).toEqual({ cards: [[H(5)]], count: [2] });
+        expect(iplay([H(5), H(5)]).groups).toEqual([{ cards: [H(5)], copies: 2 }]);
     });
 
     it("reads a triple", () => {
-        expect(iplay([H(5), H(5), H(5)]).groups).toEqual({ cards: [[H(5)]], count: [3] });
+        expect(iplay([H(5), H(5), H(5)]).groups).toEqual([{ cards: [H(5)], copies: 3 }]);
     });
 
     it("reads a tractor of pairs", () => {
-        expect(iplay([H(6), H(5), H(5), H(6)]).groups).toEqual({ cards: [[H(5), H(6)]], count: [2] });
+        expect(iplay([H(6), H(5), H(5), H(6)]).groups).toEqual([{ cards: [H(5), H(6)], copies: 2 }]);
     });
 
     it("reads a three-pair tractor", () => {
         const groups = iplay([H(5), H(5), H(6), H(6), H(7), H(7)]).groups;
-        expect(groups).toEqual({ cards: [[H(5), H(6), H(7)]], count: [2] });
+        expect(groups).toEqual([{ cards: [H(5), H(6), H(7)], copies: 2 }]);
     });
 
     it("never builds a 'tractor' of singles", () => {
-        expect(iplay([H(5), H(6)]).groups).toEqual({ cards: [[H(5)], [H(6)]], count: [1, 1] });
+        expect(iplay([H(5), H(6)]).groups).toEqual([{ cards: [H(5)], copies: 1 }, { cards: [H(6)], copies: 1 }]);
     });
 
     it("splits non-consecutive pairs into separate groups", () => {
         const groups = iplay([H(5), H(5), H(8), H(8)]).groups;
-        expect(groups.cards).toEqual([[H(5)], [H(8)]]);
-        expect(groups.count).toEqual([2, 2]);
+        expect(groups).toEqual([{ cards: [H(5)], copies: 2 }, { cards: [H(8)], copies: 2 }]);
     });
 
     it("does not join a pair to a consecutive triple", () => {
         const groups = iplay([H(5), H(5), H(6), H(6), H(6)]).groups;
-        expect(groups.count).toEqual([2, 3]);
+        expect(groups.map((group) => group.copies)).toEqual([2, 3]);
     });
 
     it("bridges across the skipped trump rank", () => {
         const T3: Trump = { suit: "spades", rank: 3 };
         const groups = iplay([H(2), H(2), H(4), H(4)], T3).groups;
-        expect(groups).toEqual({ cards: [[H(2), H(4)]], count: [2] });
+        expect(groups).toEqual([{ cards: [H(2), H(4)], copies: 2 }]);
     });
 
     it("links trump suit A to off-suit trump-rank pairs and on to the trump-rank pair", () => {
         const groups = iplay([S(14), S(14), H(2), H(2), S(2), S(2)]).groups;
-        expect(groups).toEqual({ cards: [[S(14), H(2), S(2)]], count: [2] });
+        expect(groups).toEqual([{ cards: [S(14), H(2), S(2)], copies: 2 }]);
     });
 
     it("a pair of small jokers and a pair of big jokers are a tractor", () => {
         const T7: Trump = { suit: "spades", rank: 7 };
-        expect(iplay([SJ, SJ, BJ, BJ], T7).groups).toEqual({ cards: [[SJ, BJ]], count: [2] });
+        expect(iplay([SJ, SJ, BJ, BJ], T7).groups).toEqual([{ cards: [SJ, BJ], copies: 2 }]);
     });
 
     it.each<[string, Trump]>([
@@ -307,7 +311,7 @@ describe("play structure (getGroups)", () => {
         ["jokers declared", { suit: "jokers", rank: 2 }],
         ["no trump suit", { suit: null, rank: 2 }],
     ])("a joker tractor is recognised with %s", (_label, trump) => {
-        expect(iplay([SJ, SJ, BJ, BJ], trump).groups).toEqual({ cards: [[SJ, BJ]], count: [2] });
+        expect(iplay([SJ, SJ, BJ, BJ], trump).groups).toEqual([{ cards: [SJ, BJ], copies: 2 }]);
     });
 
     it("a joker tractor is a legal lead and a legal follow to another joker tractor", () => {
@@ -317,7 +321,7 @@ describe("play structure (getGroups)", () => {
     });
 
     it("a single pair of jokers is not a tractor", () => {
-        expect(iplay([SJ, SJ]).groups).toEqual({ cards: [[SJ]], count: [2] });
+        expect(iplay([SJ, SJ]).groups).toEqual([{ cards: [SJ], copies: 2 }]);
     });
 
     it("sorts the play's own card array as a side effect", () => {
@@ -328,12 +332,12 @@ describe("play structure (getGroups)", () => {
 
     it("handToInfo lists distinct cards weakest first with their counts", () => {
         const info = ihand([H(9), H(3), H(3), S(4)]);
-        expect(info.groups.cards).toEqual([H(3), H(9), S(4)]);
-        expect(info.groups.count).toEqual([2, 1, 1]);
+        expect(info.sets.map((set) => set.card)).toEqual([H(3), H(9), S(4)]);
+        expect(info.sets.map((set) => set.copies)).toEqual([2, 1, 1]);
     });
 
     it("an empty play has an empty structure", () => {
-        expect(iplay([]).groups).toEqual({ cards: [], count: [] });
+        expect(iplay([]).groups).toEqual([]);
     });
 });
 
@@ -576,10 +580,9 @@ describe("isPlayBigger", () => {
 });
 
 describe("isThrowValid (leading a throw)", () => {
-    const trick: SJComp.IPlay = iplay([]);
-
     function leadThrow(play: Card[], hand: Card[], others: Card[][]): boolean {
-        return SJComp.isThrowValid(iplay(play), trick, ihand(hand), others.map(buildHand), T);
+        return SJComp.isThrowValid(iplay(play), ihand(hand), T)
+            && SJComp.getBeatenGroup(iplay(play), others.map(buildHand), T) === null;
     }
 
     it("is valid when no opponent can beat any component", () => {
@@ -631,9 +634,9 @@ describe("isThrowValid (leading a throw)", () => {
     });
 });
 
-describe("isThrowValid (following a throw)", () => {
+describe("isPlayValid (following a throw)", () => {
     function followThrow(lead: Card[], hand: Card[], play: Card[]): boolean {
-        return SJComp.isThrowValid(iplay(play), iplay(lead), ihand(hand), [], T);
+        return SJComp.isPlayValid(iplay(play), iplay(lead), ihand(hand), T);
     }
 
     it("accepts the natural reply: same number of suit cards", () => {

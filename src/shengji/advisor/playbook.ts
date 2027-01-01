@@ -40,6 +40,8 @@ export interface Ctx {
     myPosition: number;
     /** index into `trick` of the play currently winning, or null when you lead */
     winningPosition: number | null;
+    /** would this move be winning the trick once played? */
+    takesTrick: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -112,32 +114,9 @@ function createsVoid(ctx: Ctx): number {
     return voids;
 }
 
-/** The play currently winning the trick, or null when you are leading. */
-function winningPlay(ctx: Ctx): Move | null {
-    if (ctx.winningPosition === null) {return null;}
-    return ctx.trick[ctx.winningPosition] || null;
-}
-
-function takesTrick(ctx: Ctx): boolean {
-    const winning: Move | null = winningPlay(ctx);
-    if (!winning) {return true;}
-    return SJComp.isPlayBigger(
-        playInfo(ctx.move, ctx.trump),
-        playInfo(winning, ctx.trump),
-        ctx.trump,
-    );
-}
-
 export const FEATURES: Record<string, (ctx: Ctx) => number> = {
-    structure_run_extra: (ctx) => {
-        const groups = playInfo(ctx.move, ctx.trump).groups;
-        if (!groups.cards.length) {return 0;}
-        return Math.max(0, groups.cards[0].length - 1);
-    },
-    structure_multiplicity_extra: (ctx) => {
-        const groups = playInfo(ctx.move, ctx.trump).groups;
-        return Math.max(0, (groups.count.length ? groups.count[0] : 1) - 1);
-    },
+    structure_run_extra: (ctx) => playInfo(ctx.move, ctx.trump).groups[0].cards.length - 1,
+    structure_multiplicity_extra: (ctx) => playInfo(ctx.move, ctx.trump).groups[0].copies - 1,
     top_card_strength: (ctx) => {
         const best: number = Math.max(...ctx.move.map((card) => ctx.order.get(cardKey(card)) || 0));
         return (best / 53.0) * 14.0;
@@ -182,8 +161,8 @@ export const CONDITIONS: Record<string, (ctx: Ctx) => boolean> = {
         ctx.winningPosition !== null && (ctx.myPosition - ctx.winningPosition) % 2 === 0,
     opponent_winning: (ctx) =>
         ctx.winningPosition !== null && (ctx.myPosition - ctx.winningPosition) % 2 !== 0,
-    move_takes_trick: (ctx) => takesTrick(ctx),
-    move_loses_trick: (ctx) => !takesTrick(ctx),
+    move_takes_trick: (ctx) => ctx.takesTrick,
+    move_loses_trick: (ctx) => !ctx.takesTrick,
     move_spends_trump: (ctx) =>
         ctx.move.some((card) => SJComp.isTrump(card, ctx.trump)) &&
         ctx.trick.length > 0 &&

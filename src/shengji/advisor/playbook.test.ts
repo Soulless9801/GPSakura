@@ -29,6 +29,7 @@ function ctx(overrides: Partial<Ctx> & { move: Move }): Ctx {
         trick: [],
         myPosition: 0,
         winningPosition: null,
+        takesTrick: true,
         ...overrides,
     };
 }
@@ -181,13 +182,11 @@ describe("conditions", () => {
         expect(CONDITIONS.opponent_winning(ctx({ ...base, winningPosition: null }))).toBe(false);
     });
 
-    it("move_takes_trick is true when leading and otherwise compares to the winner", () => {
+    it("move_takes_trick and move_loses_trick are opposites", () => {
         expect(CONDITIONS.move_takes_trick(ctx({ move: [H(3)] }))).toBe(true);
-        const follow = { isLead: false, trick: [[H(10)]] as Move[], myPosition: 1, winningPosition: 0 };
-        expect(CONDITIONS.move_takes_trick(ctx({ move: [H(14)], ...follow }))).toBe(true);
-        expect(CONDITIONS.move_loses_trick(ctx({ move: [H(14)], ...follow }))).toBe(false);
-        expect(CONDITIONS.move_takes_trick(ctx({ move: [H(3)], ...follow }))).toBe(false);
-        expect(CONDITIONS.move_loses_trick(ctx({ move: [H(3)], ...follow }))).toBe(true);
+        expect(CONDITIONS.move_loses_trick(ctx({ move: [H(3)] }))).toBe(false);
+        expect(CONDITIONS.move_takes_trick(ctx({ move: [H(3)], takesTrick: false }))).toBe(false);
+        expect(CONDITIONS.move_loses_trick(ctx({ move: [H(3)], takesTrick: false }))).toBe(true);
     });
 
     it("move_spends_trump needs a plain lead and a trump-line card in the move", () => {

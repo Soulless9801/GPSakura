@@ -61,6 +61,9 @@ async function rateLimit(redis: Redis, key: string, limit: number, windowSeconds
 
 const GAME_KEY_PREFIX = "game:";
 
+// the rules work for any number of players; this is what a room seats
+const MAX_PLAYERS = 8;
+
 // The speed-draw shortcuts deal the whole hand at once, skipping the drawing and declaring
 // phase. They exist to make testing quick and must never run in production: only `netlify dev`
 // (which sets NETLIFY_DEV / CONTEXT=dev) enables them.
@@ -202,7 +205,7 @@ export default async function handler(request: Request): Promise<Response> {
             }
 
             const game : SJGame.Game = SJGame.baseGame();
-            if (!game.initializeGame(players, users)) {return errorJSON("Failed to initialize game");}
+            if (players.length > MAX_PLAYERS || !game.initializeGame(players, users)) {return errorJSON("Failed to initialize game");}
 
             await savePublish(game);
 

@@ -52,7 +52,7 @@ export function winningPosition(trick: Move[], trump: Trump): number | null {
     if (trick.length === 0) {return null;}
     let best: number = 0;
     for (let i = 1; i < trick.length; i++) {
-        if (SJComp.isPlayBigger(playInfo(trick[i], trump), playInfo(trick[best], trump), trump)) {
+        if (SJComp.isPlayBigger(playInfo(trick[i], trump), playInfo(trick[best], trump), trump, playInfo(trick[0], trump))) {
             best = i;
         }
     }
@@ -81,7 +81,7 @@ function survivalProbability(
 
     const iwin = playInfo(winning, trump);
     const top: Card = iwin.play.cards[iwin.play.cards.length - 1]; // sorted ascending
-    const width: number = iwin.groups.count.length ? Math.max(...iwin.groups.count) : 1;
+    const width: number = Math.max(...iwin.groups.map((group) => group.copies));
 
     const leadCard: Card = trick[0][0];
     const ledLineIsTrump: boolean = SJComp.isTrump(leadCard, trump);
@@ -106,12 +106,10 @@ function survivalProbability(
     for (let other = 0; other < numPlayers; other++) {
         if (other <= myPosition) {continue;} // already acted this trick
         if ((other - myPosition) % 2 === 0) {continue;} // partner, not a threat
-        const held: number = Math.min(cardsLeft, 25);
-        if (held <= 0) {continue;}
 
-        let pBeat: number = 1.0 - Math.pow(Math.max(0.0, 1.0 - beaters / pool), held);
+        let pBeat: number = 1.0 - Math.pow(Math.max(0.0, 1.0 - beaters / pool), cardsLeft);
         if (!ledLineIsTrump) {
-            const pVoid: number = Math.pow(Math.max(0.0, 1.0 - linePool / pool), held);
+            const pVoid: number = Math.pow(Math.max(0.0, 1.0 - linePool / pool), cardsLeft);
             pBeat = 1.0 - (1.0 - pBeat) * (1.0 - 0.6 * pVoid);
         }
         survive *= 1.0 - pBeat;
@@ -134,6 +132,7 @@ function afterMove(
         playInfo(move, trump),
         playInfo(trick[currentWinner], trump),
         trump,
+        playInfo(trick[0], trump),
     );
     return { trick: next, winner: beats ? myPosition : currentWinner };
 }
@@ -292,6 +291,7 @@ export function analyse(position: Position): Advice {
             trick: position.trick,
             myPosition,
             winningPosition: currentWinner,
+            takesTrick: outcome.winner === myPosition,
         };
 
         const { score, hits } = scoreMove(ctx, rules);
@@ -302,7 +302,7 @@ export function analyse(position: Position): Advice {
             rules: hits,
             winProbability,
             pointsAdded: move.reduce((sum, card) => sum + pointValue(card), 0),
-            takesTrick: outcome.winner === myPosition,
+            takesTrick: ctx.takesTrick,
         };
     });
 

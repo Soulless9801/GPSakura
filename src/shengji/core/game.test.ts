@@ -36,8 +36,8 @@ describe("initializeGame", () => {
         }
     });
 
-    it("rejects odd, too few and too many players", () => {
-        for (const n of [0, 1, 3, 5, 7, 9, 10]) {
+    it("rejects an odd number of players, or none", () => {
+        for (const n of [0, 1, 3, 5, 7, 9]) {
             const players = Array.from({ length: n }, (_, i) => `p${String(i)}`);
             expect(baseGame().initializeGame(players, players)).toBeNull();
         }
@@ -843,7 +843,7 @@ describe("serialisation", () => {
 
     it("returns null when a required part is missing", () => {
         expect(Game.deserializeGame("{}")).toBeNull();
-        expect(Game.deserializeGame(JSON.stringify({ version: 1, state: {}, hands: {}, deck: {} }))).toBeNull();
+        expect(Game.deserializeGame(JSON.stringify({ version: 2, state: {}, hands: {}, deck: {} }))).toBeNull();
     });
 
     it("throws on text that is not JSON (callers must guard)", () => {

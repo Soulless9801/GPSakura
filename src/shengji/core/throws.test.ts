@@ -26,11 +26,12 @@ const ihand = (cards: Card[], trump: Trump = TRUMP): SJComp.IHand => SJComp.hand
 
 /** may `play` be led as a throw, given the other players' hands? */
 function leadThrow(play: Card[], others: Card[][], trump: Trump = TRUMP): boolean {
-    return SJComp.isThrowValid(playInfo(play, trump), playInfo([], trump), ihand(play, trump), others.map(toHand), trump);
+    return SJComp.isThrowValid(playInfo(play, trump), ihand(play, trump), trump)
+        && SJComp.getBeatenGroup(playInfo(play, trump), others.map(toHand), trump) === null;
 }
 
 function followThrow(lead: Card[], hand: Card[], play: Card[], trump: Trump = TRUMP): boolean {
-    return SJComp.isThrowValid(playInfo(play, trump), playInfo(lead, trump), ihand(hand, trump), [], trump);
+    return SJComp.isPlayValid(playInfo(play, trump), playInfo(lead, trump), ihand(hand, trump), trump);
 }
 
 describe("leading a throw: can an opponent beat it?", () => {
@@ -184,15 +185,15 @@ describe("leading a throw: independent oracle for 'beatable'", () => {
             ]);
 
             const groups = SJComp.playToInfo({ cards: [...mine], suit: null }, trump).groups;
-            if (groups.cards.some((run) => run.length > 1)) {withTractor++;}
+            if (groups.some((group) => group.cards.length > 1)) {withTractor++;}
 
             // A printed suit can contain both plain cards and trump-rank cards; that is
             // two lines, and cannot be thrown even if no opponent could beat either part.
             let expected = mine.every(c => SJComp.isSameLine(c, mine[0], trump));
-            for (let g = 0; g < groups.cards.length && expected; g++) {
-                const run = groups.cards[g];
+            for (let g = 0; g < groups.length && expected; g++) {
+                const run = groups[g].cards;
                 for (const opponent of others) {
-                    if (oracleBeats(opponent, run.length, groups.count[g], run[run.length - 1], trump)) {
+                    if (oracleBeats(opponent, run.length, groups[g].copies, run[run.length - 1], trump)) {
                         expected = false;
                         break;
                     }
@@ -389,7 +390,7 @@ describe("the advisor can answer a throw", () => {
             const throwSize = rng.int(2, 5);
             const thrown = Array.from({ length: throwSize }, () => H(rng.pick(ranks)));
             const groups = playInfo(thrown, TRUMP).groups;
-            if (groups.cards.length < 2) {continue; } // want a real throw: more than one group
+            if (groups.length < 2) {continue; } // want a real throw: more than one group
             const hand = Array.from({ length: rng.int(throwSize, 10) }, () =>
                 rng.pick([H(rng.pick(ranks)), C(rng.pick(ranks)), D(rng.pick(ranks)), S(rng.pick(ranks))]),
             );
@@ -419,14 +420,15 @@ describe("a throw through the game", () => {
         expect(state.turn).toBe(1);
     });
 
-    it("is refused when an opponent could beat a component", () => {
+    it("costs the beaten component when an opponent could beat one", () => {
         const { game, state } = craft({
             hands: { p0: [H(13), H(12), C(3)], p1: [H(14), C(4)], p2: [D(3)], p3: [D(4)] },
             overrides: { cardsLeft: 3, attackers: 1 },
         });
-        expect(game.tryThrow("p0", { cards: [H(13), H(12)], suit: null })).toBe(false);
+        expect(game.tryThrow("p0", { cards: [H(13), H(12)], suit: null })).toBe(true);
+        expect(state.info.get("p0")?.play?.cards).toEqual([H(12)]);
         expect(state.isThrow).toBe(false);
-        expect(state.turn).toBe(0);
+        expect(state.turn).toBe(1);
     });
 
     it("followers cannot answer short, and a dumped short suit plus padding is accepted", () => {
