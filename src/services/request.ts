@@ -18,8 +18,6 @@ function disableButtons(className: string) {
 
     const btns = document.querySelectorAll<HTMLButtonElement>(`.${className}`);
 
-    // console.log(`Disabling ${btns.length} buttons for ${timeout}ms`);
-
     btns.forEach(btn => {
         btn.disabled = true;
     });

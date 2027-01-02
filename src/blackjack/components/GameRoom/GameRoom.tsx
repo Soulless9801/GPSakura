@@ -20,16 +20,6 @@ import "./GameRoom.css";
 
 const BJRequest = async (request: GameRequest) => clientRequest(request, "bjg-button", "blackjack-game-room");
 
-// function cardToString(card: BJCore.Card): string {
-//     return `${card.rank} of ${card.suit}`;
-// }
-
-// function handToString(hand: BJCore.Hand | null): string {
-//     const cards = hand?.getCards() || [];
-//     // console.log("Hand cards:", cards);
-//     return "[" + cards.map(cardToString).join(", ") + "]";
-// }
-
 const gen = async (): Promise<Identity | null> => {
     const res = await fetch("/.netlify/functions/neon-create-user", {
         method: "POST",
@@ -111,8 +101,6 @@ export default function GameRoom() {
                 bet_amount: bet,
             }
         });
-
-        // console.log("Started game:", res);
     
         setJson(res);
     }
@@ -158,8 +146,6 @@ export default function GameRoom() {
             status?: string 
         }>(data);
 
-        // console.log("GameRoom setJson:", ret);
-
         if (ret.money !== undefined) {setMoney(ret.money);}
         if (ret.over) {setStatus(ret.status || null);}
         else {setStatus(null);}
@@ -187,10 +173,6 @@ export default function GameRoom() {
                     <p>Hand Value: {playerCards?.getHandValue()}</p>
                 </div>                
             </div>
-            {/* <div className="bjg-labels">
-                <h2>Player Cards: {handToString(playerCards)}</h2>
-                <h2>Dealer Cards: {handToString(dealerCards)}</h2>
-            </div> */}
             <div>
                 <p>Money: {money}</p>
             </div>

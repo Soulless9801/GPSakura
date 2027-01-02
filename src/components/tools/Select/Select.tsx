@@ -43,7 +43,6 @@ export default function Select({ options = [], defaultValue, onChange, defaultIn
     };
 
     useEffect(() => {
-        // console.log(defaultValue);
         const initialIndex = findIndex(defaultValue, options, defaultIndex);
         if (!fixedSelect && initialIndex >= 0 && initialIndex < options.length) { handleSelect(options[initialIndex]); }
         const handleClickOutside = (event: PointerEvent) => {

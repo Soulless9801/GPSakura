@@ -110,8 +110,6 @@ export default function USACOTable() {
             const json = await res.text();
             const data = deserialize<ProblemData>(json);
 
-            // console.log(data);
-
             setData(data);
         };
 

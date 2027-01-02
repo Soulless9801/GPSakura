@@ -75,7 +75,6 @@ export class Deck {
     }
 
     draw(): Card | null {
-        // console.log(`Deck has ${this.cards.length} cards left.`);
         if (this.cards.length === 0) {return null;}
         return this.cards.pop() || null;
     }

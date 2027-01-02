@@ -153,7 +153,6 @@ async function runAction({ redis, channel, roomId, clientId, action, payload }: 
         const exist = currentGame;
 
         if ((exist instanceof SJGame.Game) && !exist.getState().over) {return errorJSON("Game already in progress");}
-        // console.log("Initializing game...");
 
         const presence = await channel.presence.get();
         const items: PresenceItem[] = presence.items as PresenceItem[];
@@ -192,8 +191,6 @@ async function runAction({ redis, channel, roomId, clientId, action, payload }: 
         const game = currentGame;
 
         if (!(game instanceof SJGame.Game) || !game.changeUsername(clientId, username)) {return errorJSON("No game found");}
-
-        // console.log(`Client ${clientId} changes username to ${username}`);
 
         await savePublish(game);
 
@@ -254,7 +251,6 @@ async function runAction({ redis, channel, roomId, clientId, action, payload }: 
         const game = currentGame;
         if (!(game instanceof SJGame.Game)) {return errorJSON("Game not found");}
 
-        // console.log("Payload for trump call:", payload);
         const trump : SJCore.Trump | null = toTrump(parseJsonField(payload.trump));
         if (!trump || !game.callTrump(clientId, trump)) {return errorJSON("Invalid trump call");}
 
@@ -282,8 +278,6 @@ async function runAction({ redis, channel, roomId, clientId, action, payload }: 
         const give : SJCore.Card[] | null = toCards(parseJsonField(payload.give));
         const receive : SJCore.Card[] | null = toCards(parseJsonField(payload.receive));
         if (!give || !receive) {return errorJSON("Failed to exchange Kitty");}
-
-        // console.log(`Client ${clientId} wants to exchange kitty. Give: ${serialize(give)}, Receive: ${serialize(receive)}`);
 
         if (!game.exchangeKitty(clientId, give, receive)) {return errorJSON("Failed to exchange Kitty");}
 

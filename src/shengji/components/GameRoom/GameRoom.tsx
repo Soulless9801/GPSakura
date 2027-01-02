@@ -525,8 +525,6 @@ export default function GameRoom({ roomId, username }: { roomId: string, usernam
                 }).catch(() => undefined);
             });
 
-            // console.log(`Joined room:${roomId}:shengji as ${username} on team ${team ? "1" : "2"}`);
-
             await channel.subscribe('state_change', (msg) => { // game state updated
                 if (cancelled) {return;}
                 receivedState = true;
@@ -539,7 +537,6 @@ export default function GameRoom({ roomId, username }: { roomId: string, usernam
                 if (state.revision < latestRevision) {return;} // arrived late: a newer one is on screen
                 latestRevision = state.revision;
                 setGame(state);
-                // console.log("Updated:", state);
             });
 
             // Read the current game explicitly: an unchanged connection no longer broadcasts.
@@ -574,7 +571,6 @@ export default function GameRoom({ roomId, username }: { roomId: string, usernam
         if (!game) {return;}
         // adjust team
         const idx = game.info.get(identity?.clientId || "")?.index;
-        // console.log(idx);
         if (idx === undefined) {setTeam(-1);}
         else {setTeam(idx % 2);}
 

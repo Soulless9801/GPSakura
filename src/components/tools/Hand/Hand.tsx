@@ -49,7 +49,6 @@ const Hand = forwardRef<HandRef, HandProps>(function Hand({ cards, className = "
 
     const computeActiveCards = () => {
         if (bactive.length !== cards.length) {return [];}
-        // console.log("Active: ", cards.filter((_, index) => bactive[index]));
         return cards.filter((_, index) => bactive[index]);
     }
 
@@ -59,7 +58,6 @@ const Hand = forwardRef<HandRef, HandProps>(function Hand({ cards, className = "
 
     useEffect(() => {
         setBactive(new Array(cards.length).fill(false));
-        // console.log("Cards received by Hand: ", cards);
     }, [handKey, cards.length]);
 
     const handleClick = useCallback((index: number, active: boolean) => {

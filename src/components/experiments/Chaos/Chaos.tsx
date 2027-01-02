@@ -165,8 +165,6 @@ export default function Chaos({
             let dt = (now - lastChaosTimeRef.current) / attractor.speedFactor * speed;
             dt = Math.min(dt, 0.001);
             lastChaosTimeRef.current = now;
-            
-            // console.log(pointRef.current);
 
             let { x, y, z } = pointRef.current;
 

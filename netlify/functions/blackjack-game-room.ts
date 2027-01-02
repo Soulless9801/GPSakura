@@ -207,8 +207,6 @@ export default async function handler(request: Request): Promise<Response> {
 
             if (money === null || isNaN(bet) || bet < MIN_BET || bet > money) {return errorJSON("Invalid bet amount");}
 
-            // console.log('Starting game...');
-
             // one hand at a time: an unfinished hand is never charged, so letting a player
             // start another would let them walk away from a bad deal for free
             const open = await db
@@ -240,8 +238,6 @@ export default async function handler(request: Request): Promise<Response> {
                     bet_amount: games.bet_amount,
                     settled: games.settled,
                 });
-
-            // console.log(result);
 
             const ret : GameRow = result[0];
             roomId = ret.id; // update roomId to the actual ID from the database

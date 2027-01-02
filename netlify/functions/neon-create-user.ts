@@ -40,8 +40,6 @@ export default async function handler(request: Request): Promise<Response> {
                 money: players.money,
             });
 
-        // console.log(result);
-
         const ret = result[0];
 
         // the player id is the client id the game rooms authenticate, so the server signs it
