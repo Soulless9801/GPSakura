@@ -16,7 +16,7 @@ export function trumpToString(trump: Trump): string {
 }
 
 export function trumpToCard(trump: Trump): Card | null {
-    return { suit: trump.suit ? trump.suit : "jokers", rank: trump.rank };
+    return trump.suit ? { suit: trump.suit, rank: trump.rank } : null;
 }
 
 // check if card is valid

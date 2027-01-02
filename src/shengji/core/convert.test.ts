@@ -54,8 +54,9 @@ describe("trumpToString / trumpToCard", () => {
         expect(trumpToString({ suit: null, rank: 9 })).toBe("No Trump (9)");
     });
 
-    it("trumpToCard maps no-trump to the jokers suit", () => {
-        expect(trumpToCard({ suit: null, rank: 5 })).toEqual({ suit: "jokers", rank: 5 });
+    it("trumpToCard has no card without a suit, and keeps a joker declaration", () => {
+        expect(trumpToCard({ suit: null, rank: 5 })).toBeNull();
+        expect(trumpToCard({ suit: "jokers", rank: 5 })).toEqual({ suit: "jokers", rank: 5 });
         expect(trumpToCard({ suit: "clubs", rank: 5 })).toEqual({ suit: "clubs", rank: 5 });
     });
 });
