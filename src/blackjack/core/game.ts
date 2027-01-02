@@ -27,11 +27,12 @@ export class Game {
         return hand.getHandValue() < 17;
     }
 
-    constructor(data: GameData) {
+    /** `deck` is the full deck of `data.deck_seed`. The server shuffles it, in a way the browser cannot repeat. */
+    constructor(data: GameData, deck: BJCore.Deck) {
 
         this.settled = data.settled || false;
 
-        this.deck = new BJCore.Deck(1, data.deck_seed);
+        this.deck = deck;
 
         this.betAmount = data.bet_amount;
 

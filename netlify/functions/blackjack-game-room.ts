@@ -3,7 +3,9 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-import { verify } from "./create-session";
+import crypto from "node:crypto";
+
+import { sign, verify } from "./create-session";
 import type { Identity } from "../../src/utils/verify";
 
 import { and, desc, eq, exists, sql } from "drizzle-orm";
@@ -11,7 +13,9 @@ import { drizzle } from "drizzle-orm/neon-http";
 import { neon } from "@neondatabase/serverless";
 import { games, players } from "../../db/schema";
 
+import { Deck } from "../../src/blackjack/core/entities";
 import * as BJGame from "../../src/blackjack/core/game";
+import { PLAY_SUITS, RANKS } from "../../src/entities/card";
 
 import { errorJSON, errorMessage, successJSON } from './data/json.ts';
 
@@ -26,9 +30,21 @@ function isRecord(value: object): value is RequestRecord {
     return typeof value === "object" && value !== null;
 }
 
-function genSeed() : number { // TODO: use better seed generation method
-    return Math.floor(Math.random() * 1000000);
+// A hand is stored as its seed and card counts, and its deck is shuffled again for every request.
+// The order depends on the server's secret as well: with the seed alone to go by, a player could
+// try every seed in the browser until one fits the cards on the table, and read the hidden ones.
+export function shuffledDeck(seed: number): Deck {
+    const cards = PLAY_SUITS.flatMap(suit => RANKS.map(rank => ({ suit, rank })));
+    for (let i = cards.length - 1; i > 0; i--) {
+        // the prefix keeps this apart from the signature of any client id
+        const random = parseInt(sign(`blackjack-deck:${String(seed)}:${String(i)}`).slice(0, 8), 16);
+        const j = random % (i + 1);
+        [cards[i], cards[j]] = [cards[j], cards[i]];
+    }
+    return Deck.deserialize({ cards, seed });
 }
+
+const toGame = (row: GameRow): BJGame.Game => new BJGame.Game(row, shuffledDeck(row.deck_seed));
 
 export default async function handler(request: Request): Promise<Response> {
 
@@ -177,7 +193,7 @@ export default async function handler(request: Request): Promise<Response> {
                 db.select({ money: players.money }).from(players).where(eq(players.id, clientId)).for("update"),
                 db.execute<{ id: number }>(sql`
                     insert into games (player_id, bet_amount, player_cards, dealer_cards, deck_seed, settled)
-                    select id, ${bet}, 2, 1, ${genSeed()}, false from ${players}
+                    select id, ${bet}, 2, 1, ${crypto.randomInt(2 ** 31)}, false from ${players}
                     where id = ${clientId} and money >= ${bet}
                     and not exists (select 1 from ${games} where ${isOpen})
                     returning *
@@ -189,7 +205,7 @@ export default async function handler(request: Request): Promise<Response> {
                 return open.length > 0 ? errorJSON("Finish your current hand first", 409) : errorJSON("Invalid bet amount");
             }
 
-            return retJSON(open[0].id, new BJGame.Game(open[0]), owner[0].money);
+            return retJSON(open[0].id, toGame(open[0]), owner[0].money);
         }
 
         if (action === "load") { // ACTION: LOAD GAME: the open hand, otherwise the newest
@@ -202,7 +218,7 @@ export default async function handler(request: Request): Promise<Response> {
                 .limit(1);
             if (rows.length === 0) {return errorJSON("No games found for this player");}
 
-            return retJSON(rows[0].id, new BJGame.Game(rows[0]), money);
+            return retJSON(rows[0].id, toGame(rows[0]), money);
         }
 
         if (action === "hit" || action === "stand") { // ACTION: HIT OR STAND
@@ -210,7 +226,7 @@ export default async function handler(request: Request): Promise<Response> {
             const loaded = await getGame();
             if (loaded instanceof Response) {return loaded;}
 
-            const game : BJGame.Game = new BJGame.Game(loaded);
+            const game : BJGame.Game = toGame(loaded);
             const played : boolean = action === "hit" ? game.playerHit() : game.playerStand();
             if (!played) {return errorJSON(`Player ${action} failed`);}
             if (money === null) {return errorJSON("Player not found");}

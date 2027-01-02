@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { games, players } from "../../db/schema";
+import { Deck } from "../../src/blackjack/core/entities";
 import { Game } from "../../src/blackjack/core/game";
 import { post } from "../../src/test/http";
 import { createNeonHarness } from "../../test/harness/neon";
@@ -16,6 +17,7 @@ const SECRET = vi.hoisted(() => {
 vi.mock("dotenv", () => ({ default: { config: vi.fn() } }));
 
 import handler from "../entrypoints/blackjack-game-room";
+import { shuffledDeck } from "./blackjack-game-room";
 
 let harness: Awaited<ReturnType<typeof createNeonHarness>>;
 
@@ -36,11 +38,11 @@ const as = (id: number, action: string, extra: Record<string, unknown> = {}): Pr
     call({ action, identity: { clientId: String(id), signature: sign(String(id)) }, ...extra });
 
 const seedGame = (seed: number): void => {
-    vi.spyOn(Math, "random").mockReturnValue((seed + 0.5) / 1_000_000);
+    vi.spyOn(crypto, "randomInt").mockImplementation(() => seed);
 };
 
 const fresh = (seed: number): Game =>
-    new Game({ player_cards: 2, dealer_cards: 1, deck_seed: seed, bet_amount: 10, settled: false });
+    new Game({ player_cards: 2, dealer_cards: 1, deck_seed: seed, bet_amount: 10, settled: false }, shuffledDeck(seed));
 
 function findSeed(pred: (seed: number) => boolean, limit = 200_000): number {
     for (let seed = 1; seed < limit; seed++) {
@@ -290,6 +292,48 @@ describe("starting a hand", () => {
             await as(1, "start", { payload: { bet_amount: 10 } });
             expect(await money(1)).toBe(1000);
         });
+    });
+});
+
+describe("the deck", () => {
+    const order = (deck: ReturnType<typeof shuffledDeck>): string[] =>
+        Array.from({ length: 52 }, () => deck.draw()).map((card) => `${String(card?.suit)}:${String(card?.rank)}`);
+
+    it("holds all 52 cards, in the same order for the same seed and another for the next", () => {
+        expect(new Set(order(shuffledDeck(7))).size).toBe(52);
+        expect(order(shuffledDeck(7))).toEqual(order(shuffledDeck(7)));
+        expect(order(shuffledDeck(7))).not.toEqual(order(shuffledDeck(8)));
+    });
+
+    it("depends on the server's secret", async () => {
+        vi.resetModules();
+        vi.stubEnv("SESSION_SECRET", "another secret");
+        const other = await import("./blackjack-game-room");
+        expect(order(other.shuffledDeck(7))).not.toEqual(order(shuffledDeck(7)));
+    });
+
+    it("is not one the browser can shuffle", () => {
+        expect(order(shuffledDeck(7))).not.toEqual(order(new Deck(1, 7)));
+    });
+
+    it("puts every card first about equally often", () => {
+        const counts = new Map<string, number>();
+        for (let seed = 0; seed < 5200; seed++) {
+            const [first] = order(shuffledDeck(seed));
+            counts.set(first, (counts.get(first) ?? 0) + 1);
+        }
+        expect(counts.size).toBe(52);
+        for (const count of counts.values()) {
+            expect(count).toBeGreaterThan(50);
+            expect(count).toBeLessThan(150);
+        }
+    });
+
+    it("draws the seed from the whole range of its database column", async () => {
+        const randomInt = vi.spyOn(crypto, "randomInt").mockImplementation(() => 2 ** 31 - 1);
+        expect((await as(1, "start", { payload: { bet_amount: 10 } })).status).toBe(200);
+        expect(randomInt).toHaveBeenCalledWith(2 ** 31);
+        expect((await storedGames())[0].deck_seed).toBe(2 ** 31 - 1);
     });
 });
 
