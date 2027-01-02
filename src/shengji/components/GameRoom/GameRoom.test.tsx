@@ -48,6 +48,13 @@ import GameRoom from "./GameRoom";
 
 const state = (overrides: Partial<GameState> = {}): GameState =>
     craft({ hands: {}, overrides: { id: "g1", revision: 1, turn: 0, winner: 0, leader: 0, ...overrides } }).state;
+/** p0's hand was last changed by `revision` */
+const handChanged = (revision: number, overrides: Partial<GameState> = {}): GameState => {
+    const game = state({ revision, ...overrides });
+    const me = game.info.get("p0");
+    if (me) {me.handRevision = revision;}
+    return game;
+};
 const entry = (clientId: string, team: number, pickedAt = 0, username = clientId): Entry =>
     ({ clientId, timestamp: 0, data: { username, team, pickedAt } });
 const present = (ids: string[]): Entry[] => ids.map((clientId, index) => entry(clientId, index % 2));
@@ -319,11 +326,11 @@ describe("late and missed messages", () => {
         await mount();
         await screen.findByRole("button", { name: "3hearts" });
         answer({
-            state: () => stateReply(state({ revision: 5, paused: true })),
+            state: () => stateReply(handChanged(5, { paused: true })),
             hand: () => handReply([card("clubs", 9)], 5),
         });
         await reconnect();
-        await screen.findByRole("button", { name: "9clubs" });
+        await screen.findByRole("button", { name: "9clubs" }, { timeout: 2000 });
         expect(screen.getByRole<HTMLButtonElement>("button", { name: "Play Cards" }).disabled).toBe(true);
     });
 });
@@ -400,22 +407,34 @@ describe("one player in two tabs", () => {
     it("announces the seat after a reload in the middle of a game, unless there is a pick", async () => {
         await mount();
         expect(announced()).toEqual({ username: "Player", team: 0, pickedAt: 0 });
-        await emitState(state({ id: "g2", revision: 2, players: ["p1", "p0"], info: new Map([["p0", { index: 1, username: "p0", play: null }]]) }));
+        await emitState(state({ id: "g2", revision: 2, players: ["p1", "p0"], info: new Map([["p0", { index: 1, username: "p0", play: null, handRevision: 0 }]]) }));
         expect(announced()).toEqual({ username: "Player", team: 0, pickedAt: 0 });
     });
 
-    it("loads the hand when this player has acted but no reply came to this tab", async () => {
+    it("a new pick is newer than the last one even if the clock is not", async () => {
+        await lobby([entry("p0", 1, Date.now() + 60_000, "Player")]);
+        const last = announced()?.pickedAt ?? 0;
+        await press("Switch Team");
+        expect(announced()).toEqual({ username: "Player", team: 0, pickedAt: last + 1 });
+    });
+
+    it("loads the hand when it has changed but no reply came to this tab, until it arrives", async () => {
         await mount();
         await screen.findByRole("button", { name: "3hearts" });
         vi.useFakeTimers();
-        answer({ hand: () => handReply([card("clubs", 9)], 2) });
-        await emitState(state({ revision: 2, turn: 1 }));
+        answer({ hand: () => null });
+        await emitState(handChanged(3)); // nothing else tells: it was, and is again, this player's turn
+        await act(() => vi.advanceTimersByTimeAsync(2000));
+        answer({ hand: () => handReply([card("clubs", 9)], 3) });
         await act(() => vi.advanceTimersByTimeAsync(1000));
         expect(button("9clubs")).not.toBeNull();
         expect(button("3hearts")).toBeNull();
+        const before = requests("hand");
+        await act(() => vi.advanceTimersByTimeAsync(5000));
+        expect(requests("hand")).toBe(before);
     });
 
-    it("does not load the hand again when the reply did come, or when somebody else acts", async () => {
+    it("does not load the hand again when the reply did come, or for any other update", async () => {
         await mount();
         await screen.findByRole("button", { name: "3hearts" });
         vi.useFakeTimers();
@@ -423,9 +442,9 @@ describe("one player in two tabs", () => {
         const before = requests("hand");
         await press("3hearts");
         await press("Play Cards");
-        await emitState(state({ revision: 2, turn: 1 }));
-        await emitState(state({ revision: 3, turn: 2 }));
-        await act(() => vi.advanceTimersByTimeAsync(1000));
+        await emitState(handChanged(2, { turn: 1 }));
+        await emitState(state({ revision: 3, turn: 0, paused: true }));
+        await act(() => vi.advanceTimersByTimeAsync(3000));
         expect(requests("hand")).toBe(before);
     });
 });

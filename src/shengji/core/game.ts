@@ -20,6 +20,7 @@ type PlayerInfo = {
     index: number;
     username: string;
     play: Play | null;
+    handRevision: number; // the revision that last changed this player's hand, so a browser can tell that its own is old
 }
 
 export interface GameState {
@@ -131,7 +132,7 @@ export class Game {
 
             players,
             decks,
-            info: new Map(players.map((p, i) => [p, { index: i, username: users[i], play: null }])),
+            info: new Map(players.map((p, i) => [p, { index: i, username: users[i], play: null, handRevision: 0 }])),
             attackers: 0,
 
             draw: true, 

@@ -30,8 +30,11 @@ import { getIdentity, issueIdentity } from "/src/utils/verify";
 
 const SJRequest = async (request: GameRequest) => clientRequest(request, "sjg-button__game", "shengji-game-room");
 
-// how long the reply to an action may come after the update it caused, in ms
-const REPLY_TIME = 500;
+// how often to check that the hand on screen is not an old one, in ms
+const HAND_CHECK_TIME = 1000;
+
+// older than any revision
+const NO_HAND = -1;
 
 // Game components
 
@@ -73,10 +76,9 @@ interface GameInfoProps {
     team: number;
     game: SJGame.GameState | null;
     missing: string[] | null;
-    connections: number; // how often the page has connected: what was missed in between is loaded again
 }
 
-function GameInfo({ identity, roomId, team, game, missing, connections }: GameInfoProps) {
+function GameInfo({ identity, roomId, team, game, missing }: GameInfoProps) {
     
     const [hand, setHand] = useState<SJCore.Hand | null>(null);
     const handRef = useRef<HandRef>(null);
@@ -85,7 +87,7 @@ function GameInfo({ identity, roomId, team, game, missing, connections }: GameIn
     const kittyRef = useRef<HandRef>(null);
 
     // the game on screen, and the revision its shown hand is from
-    const shownHand = useRef<{ id?: string, revision: number }>({ revision: 0 });
+    const shownHand = useRef<{ id?: string, revision: number }>({ revision: NO_HAND });
 
     // Every hand comes through here. Replies can arrive late, so one for another game or from
     // before the shown hand is dropped.
@@ -236,31 +238,23 @@ function GameInfo({ identity, roomId, team, game, missing, connections }: GameIn
     }, [game]);
 
     useEffect(() => {
-        shownHand.current = { id: game?.id, revision: 0 };
+        shownHand.current = { id: game?.id, revision: NO_HAND };
         setHand(null);
     }, [game?.id]);
 
-    const isPlaying = game !== null && !game.over && game.info.has(identity?.clientId ?? "");
+    // The state says when the player's hand last changed. Usually the reply to their action has brought
+    // the new one by then, but it can be lost, or go to another tab, and so can the reply to this.
+    const handRevision = game?.over ? undefined : game?.info.get(identity?.clientId ?? "")?.handRevision;
 
     useEffect(() => {
-        if (isPlaying) {runAsync(getHand);}
-    }, [game?.id, isPlaying, phase, connections]);
-
-    // What a player does changes their hand, and the reply to it brings the new one. Load it if that
-    // does not come: it was lost, or it went to another tab.
-    const wasMyTurn = useRef(false);
-    const [lastAction, setLastAction] = useState(0); // the revision of it
-    useEffect(() => {
-        if (wasMyTurn.current && isPlaying) {setLastAction(game.revision);}
-        wasMyTurn.current = isPlaying && game.players[game.turn] === identity?.clientId;
-    }, [game]);
-
-    useEffect(() => {
-        const timer = setTimeout(() => {
-            if (shownHand.current.revision < lastAction) {runAsync(getHand);}
-        }, REPLY_TIME);
-        return () => { clearTimeout(timer); };
-    }, [lastAction]);
+        if (handRevision === undefined) {return;}
+        const loadIfOld = (): void => {
+            if (shownHand.current.revision < handRevision) {runAsync(getHand);}
+        };
+        if (shownHand.current.revision === NO_HAND) {loadIfOld();}
+        const timer = setInterval(loadIfOld, HAND_CHECK_TIME);
+        return () => { clearInterval(timer); };
+    }, [game?.id, handRevision]);
 
     if (!game) {return null;}
 
@@ -443,6 +437,11 @@ export default function GameRoom({ roomId, username }: { roomId: string, usernam
         if (seat !== undefined && pick.team === -1) {setPick({ team: seat % 2, pickedAt: 0 });}
     }, [seat, pick]);
 
+    // always newer than the last pick, whatever the clock says
+    const switchTeam = (): void => {
+        setPick(({ team, pickedAt }) => ({ team: 1 - Math.abs(team), pickedAt: Math.max(Date.now(), pickedAt + 1) }));
+    };
+
     const pickRef = useRef(pick);
     useEffect(() => {
         pickRef.current = pick;
@@ -466,7 +465,6 @@ export default function GameRoom({ roomId, username }: { roomId: string, usernam
         };
     }, [ably]);
 
-    const [connections, setConnections] = useState<number>(0);
     const [present, setPresent] = useState<PresenceEntry[] | null>(null); // everyone in the room, once each
 
     // Every state comes through here, whether an update, a reply or the end of a game.
@@ -508,7 +506,6 @@ export default function GameRoom({ roomId, username }: { roomId: string, usernam
         // Runs for the first connection and for every later one: updates may have been missed in
         // between. None of these waits for another, so that one failing does not stop the rest.
         const onAttached = (): void => {
-            setConnections(count => count + 1);
             runAsync(loadGame);
             runAsync(() => channel.presence.enter({ username, ...pickRef.current }));
             runAsync(refreshPresence);
@@ -557,9 +554,9 @@ export default function GameRoom({ roomId, username }: { roomId: string, usernam
             const res = await SJRequest({ roomId, action: "connection", identity }).catch(() => null);
             // Other clients share the room's limiter. Retry a rejected update so a return
             // during that window cannot leave the game paused indefinitely.
-            if (res !== null) {return;}
+            if (res !== null || cancelled) {return;}
             runAsync(loadGame); // it also fails once the game has ended, and then there is nothing to retry
-            if (!cancelled) {retry = setTimeout(() => { void sync(); }, 1500);}
+            retry = setTimeout(() => { void sync(); }, 1500);
         };
         void sync();
         return () => {
@@ -581,12 +578,12 @@ export default function GameRoom({ roomId, username }: { roomId: string, usernam
                 <div className="ui-panel ui-stack sjg-lobby">
                     <PlayerList players={present ?? []} />
                     <div className="sjg-button__group">
-                        <button className="sjg-button__game" onClick={() => { setPick({ team: 1 - Math.abs(team), pickedAt: Date.now() }); }}>{team === -1 ? `Join Game` : `Switch Team`}</button>
+                        <button className="sjg-button__game" onClick={switchTeam}>{team === -1 ? `Join Game` : `Switch Team`}</button>
                         <button className="sjg-button__game" onClick={() => { runAsync(startGame); }}>Start Game</button>
                     </div>
                 </div>
             )}
-            <GameInfo identity={identity} roomId={roomId} team={team} game={game} missing={missing} connections={connections} />
+            <GameInfo identity={identity} roomId={roomId} team={team} game={game} missing={missing} />
         </div>
     );
 }

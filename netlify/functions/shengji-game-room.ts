@@ -137,10 +137,16 @@ async function runAction({ redis, channel, room, roomId, clientId, action, paylo
     const isRestart = action === "start" && state?.over;
     if (state?.paused && !allowedWhenPaused.has(action) && !isRestart) {return errorJSON("Game is paused", 423);}
 
-    async function savePublish(game: SJGame.Game) {
-        game.getState().revision++;
+    // `dealt`: the players whose hands this action has changed
+    async function savePublish(game: SJGame.Game, dealt: string[] = []) {
+        const state = game.getState();
+        state.revision++;
+        for (const player of dealt) {
+            const info = state.info.get(player);
+            if (info) {info.handRevision = state.revision;}
+        }
         await saveRoom(redis, roomId, room.stored, game.serializeGame());
-        await publish(channel, { game: serialize(game.getState()), revision: game.getState().revision });
+        await publish(channel, { game: serialize(state), revision: state.revision });
     }
 
     // the id and revision let a page ignore a hand that arrives late
@@ -226,7 +232,7 @@ async function runAction({ redis, channel, room, roomId, clientId, action, paylo
         
         if (!game.drawCard(clientId)) {return errorJSON("Failed to draw card");}
 
-        await savePublish(game);
+        await savePublish(game, [clientId]);
 
         return handJSON(game);
     }
@@ -241,7 +247,7 @@ async function runAction({ redis, channel, room, roomId, clientId, action, paylo
         
         if (!game.speedDraw()) {return errorJSON("Failed to speed draw");}
 
-        await savePublish(game);
+        await savePublish(game, game.getState().players);
 
         return successJSON({});
     }
@@ -297,7 +303,7 @@ async function runAction({ redis, channel, room, roomId, clientId, action, paylo
 
         if (!game.exchangeKitty(clientId, give, receive)) {return errorJSON("Failed to exchange Kitty");}
 
-        await savePublish(game);
+        await savePublish(game, [clientId]);
 
         return handJSON(game);
     }
@@ -310,7 +316,7 @@ async function runAction({ redis, channel, room, roomId, clientId, action, paylo
         const play : SJCore.Play | null = toPlay(parseJsonField(payload.play));
         if (!play || !game.tryPlay(clientId, play)) {return errorJSON("Invalid play");}
 
-        await savePublish(game);
+        await savePublish(game, [clientId]);
 
         return handJSON(game);
     }
@@ -323,7 +329,7 @@ async function runAction({ redis, channel, room, roomId, clientId, action, paylo
         const play : SJCore.Play | null = toPlay(parseJsonField(payload.play));
         if (!play || !game.tryThrow(clientId, play)) {return errorJSON("Invalid throw");}
 
-        await savePublish(game);
+        await savePublish(game, [clientId]);
 
         return handJSON(game);
     }
@@ -356,7 +362,7 @@ async function runAction({ redis, channel, room, roomId, clientId, action, paylo
 
         if (!game.speedDraw()) {return errorJSON("Speed draw failed");}
 
-        await savePublish(game);
+        await savePublish(game, game.getState().players);
 
         return successJSON({ msg: "Speed draw executed" });
     }

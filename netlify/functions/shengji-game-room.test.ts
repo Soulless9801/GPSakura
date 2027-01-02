@@ -412,6 +412,18 @@ describe("drawing and the kitty", () => {
         expect(cardsOf(mine)).toHaveLength(1);
     });
 
+    it("the state says which save last changed each player's hand", async () => {
+        await startGame();
+        const drawn = await send("p0", "draw");
+        await send("p1", "username", { username: "One" });
+        const state = await savedState();
+        expect(state.info.get("p0")?.handRevision).toBe(drawn.json.revision);
+        expect(state.info.get("p1")?.handRevision).toBe(0);
+        await send("p0", "speed_draw");
+        const dealt = await savedState();
+        for (const player of PLAYERS) {expect(dealt.info.get(player)?.handRevision).toBe(dealt.revision);}
+    });
+
     it("publishes a state change after every successful draw", async () => {
         await startGame();
         fake.ably.published.length = 0;

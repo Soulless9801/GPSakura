@@ -72,7 +72,7 @@ describe("initializeGame", () => {
 
     it("records usernames alongside seat indices", () => {
         const { state } = newTable(4);
-        expect(state.info.get("p2")).toEqual({ index: 2, username: "P2", play: null });
+        expect(state.info.get("p2")).toEqual({ index: 2, username: "P2", play: null, handRevision: 0 });
     });
 
     it("builds one deck per two seats", () => {
