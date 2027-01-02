@@ -35,15 +35,6 @@
     color: var(--color-accent);
 }
 
-.advPanel h4 {
-    font-size: 0.85rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--color-muted);
-    margin: 1.25rem 0 0.5rem;
-}
-
 .advCount {
     margin-right: auto;
     font-size: 0.85rem;
@@ -69,14 +60,10 @@
 /* ---------- steps ---------- */
 
 .advSteps {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 1.5rem;
     list-style: none;
     counter-reset: adv-step;
     padding: 0;
     margin: 0;
-    font-size: 0.9rem;
     color: var(--color-muted);
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -276,7 +263,6 @@
     border: var(--border-width) solid transparent;
     border-left: 3px solid var(--color-muted);
     border-radius: var(--radius-control);
-    margin-bottom: 0.4rem;
     margin-bottom: var(--space-2);
 }
 
@@ -294,7 +280,6 @@
     display: flex;
     align-items: center;
     gap: 0.4rem;
-    min-width: 11rem;
     flex-wrap: wrap;
     min-width: 0;
 }
@@ -358,13 +343,11 @@
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    padding: 1rem 0 1.25rem;
-    padding-top: var(--space-2);
+    padding: var(--space-2) 0 1.25rem;
 }
 
 .advStats {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr));
     gap: 0.75rem;
     padding-top: 0.5rem;
     border-top: var(--border-width) solid var(--color-muted);
@@ -461,7 +444,6 @@
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 0.7rem;
     color: var(--color-muted);
-    max-width: 12rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -492,16 +474,14 @@
     display: grid;
     grid-template-columns: 1.5rem repeat(13, minmax(0, 1fr));
     align-items: center;
-    gap: 3px;
+    gap: var(--space-2) 3px;
     margin-bottom: 4px;
-    row-gap: var(--space-2);
 }
 
 .advPickRow__suit {
     width: 1.5rem;
     font-size: 1.1rem;
     text-align: center;
-    flex: 0 0 auto;
 }
 
 .advPick {

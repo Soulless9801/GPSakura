@@ -13,7 +13,7 @@ interface GenericButtonProps {
 
 export default function GenericButton({ postId, type, icon, fill, label }: GenericButtonProps) {
 
-        const storageKey = `${type}_${String(postId)}`;
+    const storageKey = `${type}_${String(postId)}`;
     const iconStyle = {
         '--icon-hover-color': fill,
         '--icon-active-color': fill,

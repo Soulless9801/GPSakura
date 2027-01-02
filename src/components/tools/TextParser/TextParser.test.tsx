@@ -39,19 +39,6 @@ describe("TextParser", () => {
         expect(ref.current?.className).toContain("extra");
     });
 
-    it("supports a callback ref", () => {
-        let node: HTMLDivElement | null = null;
-        render(
-            <TextParser
-                ref={(el) => {
-                    node = el;
-                }}
-                text="x"
-            />,
-        );
-        expect(node).toBeInstanceOf(HTMLDivElement);
-    });
-
     // The text is written with innerHTML, so the parser must not let it become markup.
     it("shows raw HTML as text instead of parsing it", () => {
         const { container } = render(<TextParser text={'<img src="x" alt="probe" onerror="alert(1)">'} />);

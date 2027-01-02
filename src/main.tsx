@@ -1,5 +1,4 @@
 import 'bootstrap/dist/css/bootstrap.min.css';
-import 'bootstrap';
 import '@fortawesome/fontawesome-free/css/all.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';

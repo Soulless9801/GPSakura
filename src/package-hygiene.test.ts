@@ -47,15 +47,14 @@ function importedPackages(): Map<string, string[]> {
 }
 
 describe("dependencies", () => {
-    const undeclared = [...importedPackages()].filter(([name]) => !declared.has(name));
+    const imported = importedPackages();
 
     it("finds the project's imports", () => {
-        const names = [...importedPackages().keys()];
-        expect(names).toEqual(expect.arrayContaining(["react", "ably", "firebase"]));
+        expect([...imported.keys()]).toEqual(expect.arrayContaining(["react", "ably", "firebase"]));
     });
 
     it("every imported package is declared in package.json", () => {
-        expect(undeclared).toEqual([]);
+        expect([...imported].filter(([name]) => !declared.has(name))).toEqual([]);
     });
 
     it("the declared `motion` package that provides it is installed", () => {

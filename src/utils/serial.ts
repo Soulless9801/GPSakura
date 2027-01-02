@@ -36,6 +36,7 @@ export function serialize(data: object | null): string {
     return JSON.stringify(data, replacer);
 }
 
-export function deserialize<T>(data: string, _defaultValue?: T): T {
+// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- names what the caller expects
+export function deserialize<T>(data: string): T {
     return JSON.parse(data, reviver) as T;
 }

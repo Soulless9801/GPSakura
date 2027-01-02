@@ -57,14 +57,12 @@ so complete dark palettes should override all contrasting UI colors. Saved
 palettes restore on startup; a deleted palette falls back to the first.
 
 Use `color-scheme: light` or `dark` for native controls, syntax highlighting, and
-the logo/icon treatment. Existing
-`--primary-color` / `--bg-color-*` aliases remain for canvas consumers; avoid
-adding new aliases or theme-specific component selectors. Use hex palette
+the logo/icon treatment. Avoid aliases and theme-specific component selectors;
+`--primary-color` and `--secondary-color` only exist for the canvases. Use hex palette
 values for the text colors read by `readColor()` in canvas renderers.
 
 Code blocks follow `color-scheme` using the light/dark Shiki theme pair in
-`components/tools/CodeBlock/CodeBlock.tsx`; callers can still specify a syntax
-theme explicitly.
+`components/tools/CodeBlock/CodeBlock.tsx`.
 
 ## Reuse the shared primitives
 
@@ -137,10 +135,11 @@ The property resets on descendants. Use this hook instead of `transition` or
 Use `ExperimentDemo` for simulations. The shared `.demo-layout` stretches the
 canvas frame and controls to one shared grid row. `DemoFrame` puts canvas content
 in absolutely positioned `.demo-frame-content`, so its intrinsic size cannot force a
-larger row. The renderers observe their wrapper size through `observeElementSize`
-to refresh backing stores when controls change height, not only on window resize.
+larger row. Canvases use `useCanvas` from `services/canvas.ts`, which follows the size of
+the box and the theme: it redraws after a resize, not only of the window, and repaints
+synchronously on `themeStorage`.
 
-`ColorPickerDemo` and `FreqGuesserDemo` use `.demo-display-pair` with two
+`GuessingGame` lays out both guessing games: a `.demo-display-pair` with two
 `DemoFrame` children and a control panel directly in the shared grid. The frames
 grow with the controls, including when more frequency components are added.
 Swatches stack on small screens; both games stack controls below the display on

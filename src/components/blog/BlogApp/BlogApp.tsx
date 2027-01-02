@@ -1,8 +1,8 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 
-import { loadValue } from '/src/utils/storage';
-import { deserialize } from '/src/utils/serial';
+import { useStoredState } from '/src/utils/storage';
+import { queryCollection } from '/src/services/request';
 
 import BlogPost from '/src/components/blog/BlogPost/BlogPost';
 import Select from '/src/components/tools/Select/Select';
@@ -21,100 +21,45 @@ interface BlogPostData {
 
 type SortBy = 'updated' | 'created' | 'title' | 'pinned';
 
+const LENGTH_OPTIONS = ['1', '2', '5', '10', '15', '20'].map(length => ({ value: length, label: length }));
+
+const SORT_OPTIONS: Array<{ value: SortBy; label: string }> = [
+    { value: 'updated', label: 'Last Updated' },
+    { value: 'created', label: 'Creation Time' },
+    { value: 'title', label: 'Title' },
+    { value: 'pinned', label: 'Pinned' },
+];
+
+const newestFirst = (a: string, b: string): number => new Date(b).getTime() - new Date(a).getTime();
+const isPinned = (post: BlogPostData): boolean => localStorage.getItem(`pin_${String(post.id)}`) === 'true';
+
+const COMPARE: Record<SortBy, (a: BlogPostData, b: BlogPostData) => number> = {
+    updated: (a, b) => newestFirst(a.updated, b.updated),
+    created: (a, b) => newestFirst(a.created, b.created),
+    title: (a, b) => a.title.localeCompare(b.title),
+    pinned: (a, b) => Number(isPinned(b)) - Number(isPinned(a)) || newestFirst(a.updated, b.updated),
+};
+
 export default function BlogApp() {
 
-    const lengthOptions = [
-        { value: '1', label: '1' },
-        { value: '2', label: '2' },
-        { value: '5', label: '5' },
-        { value: '10', label: '10' },
-        { value: '15', label: '15' },
-        { value: '20', label: '20' },
-    ];
-
-    const sortByOptions = [
-        { value: 'updated', label: 'Last Updated' },
-        { value: 'created', label: 'Creation Time' },
-        { value: 'title', label: 'Title' },
-        { value: 'pinned', label: 'Pinned' },
-    ];
-
     const [posts, setPosts] = useState<BlogPostData[]>([]);
-    const [visiblePosts, setVisiblePosts] = useState<BlogPostData[]>([]);
     const [page, setPage] = useState(0);
 
-    const lengthKey = 'blogLength';
-    const orderKey = 'blogOrder';
-    const sortByKey = 'blogSortBy';
+    const [length, setLength] = useStoredState('blogLength', 5);
+    const [order, setOrder] = useStoredState('blogOrder', 0); // 1 is reversed
+    const [sortBy, setSortBy] = useStoredState<SortBy>('blogSortBy', 'updated');
 
-    const [length, setLength] = useState<number>(() => loadValue(lengthKey, 5));
-    const [order, setOrder] = useState<number>(() => loadValue(orderKey, 0));
-    const [sortBy, setSortBy] = useState<SortBy>(() => loadValue<SortBy>(sortByKey, 'updated'));
+    const visiblePosts = posts.slice(page * length, (page + 1) * length);
 
-    const reverseOrder = useCallback(() => {
-        setOrder(prev => 1 - prev);
-        setPosts(prev => [...prev].reverse());
-    }, []);
-
-    const cmp = useCallback((a: BlogPostData, b: BlogPostData): number => {
-        const aPinned = localStorage.getItem(`pin_${String(a.id)}`) === 'true';
-        const bPinned = localStorage.getItem(`pin_${String(b.id)}`) === 'true';
-        if (aPinned !== bPinned) {return bPinned ? 1 : -1;}
-        const aDate = new Date(a.updated);
-        const bDate = new Date(b.updated);
-        return bDate.getTime() - aDate.getTime();
-    }, []);
-
-    const sortPosts = useCallback((postsToSort: BlogPostData[], sortByValue: SortBy): BlogPostData[] => {
-        const sorted = [...postsToSort];
-        if (sortByValue === "pinned") {
-            sorted.sort(cmp);
-        } else if (sortByValue === "updated") {
-            sorted.sort((a, b) => new Date(b.updated).getTime() - new Date(a.updated).getTime());
-        } else if (sortByValue === "created") {
-            sorted.sort((a, b) => new Date(b.created).getTime() - new Date(a.created).getTime());
-        } else {
-            sorted.sort((a, b) => a.title.localeCompare(b.title));
-        }
-
-        if (order) {sorted.reverse();}
-
-        return sorted;
-    }, [cmp, order]);
+    const sortPosts = (unsorted: BlogPostData[], by: SortBy): BlogPostData[] => {
+        const sorted = [...unsorted].sort(COMPARE[by]);
+        return order ? sorted.reverse() : sorted;
+    };
 
     useEffect(() => {
-        async function fetchPosts() {
-            
-            const res = await fetch('/.netlify/functions/firebase-collection-query', {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                },
-                body: JSON.stringify({
-                    col: "posts",
-                    loc: "firebaseBlogPosts",
-                }),
-            });
-
-            // const res = await fetch('/.netlify/functions/firebase-blog-posts');
-
-            const blogPosts = deserialize<BlogPostData[]>(await res.text());
-
-            setPosts(sortPosts(blogPosts, sortBy));
-            
-        }
-
-        void fetchPosts();
-
+        void queryCollection<BlogPostData[]>({ col: "posts", loc: "firebaseBlogPosts" })
+            .then(fetched => { setPosts(sortPosts(fetched, sortBy)); });
     }, []);
-
-    useEffect(() => {
-        setVisiblePosts(posts.slice(page * length, (page + 1) * length));
-    }, [posts, page, length]);
-
-    useEffect(() => { localStorage.setItem(lengthKey, JSON.stringify(length)); }, [length]);
-    useEffect(() => { localStorage.setItem(orderKey, JSON.stringify(order)); }, [order]);
-    useEffect(() => { localStorage.setItem(sortByKey, JSON.stringify(sortBy)); }, [sortBy]);
 
     const blogMenu = (
         <div className="blogHeader">
@@ -129,7 +74,7 @@ export default function BlogApp() {
             <div>
                 <Select 
                     id="blogLengthMenu"
-                    options={lengthOptions}
+                    options={LENGTH_OPTIONS}
                     defaultValue={length}
                     onChange={e => {
                         setPage(Math.floor(length * page / Number(e.value)));
@@ -145,7 +90,10 @@ export default function BlogApp() {
                 <button
                     id="blogSortDirection"
                     className="blogSortDirectionButton"
-                    onClick={() => { reverseOrder(); }}
+                    onClick={() => {
+                        setOrder(1 - order);
+                        setPosts([...posts].reverse());
+                    }}
                 >
                     {order ? 'Reverse Alphabetical / Oldest' : 'Alphabetical / Newest'} <i className={`fa fa-arrow-${order ? "down-z-a" : "down-a-z"}`}></i>
                 </button>
@@ -153,13 +101,12 @@ export default function BlogApp() {
             <div>
                 <Select
                     id="blogSortMenu"
-                    options={sortByOptions}
+                    options={SORT_OPTIONS}
                     defaultValue={sortBy}
                     onChange={e => {
-                        const value = e.value;
-                        if (typeof value !== "string" || !['updated', 'created', 'title', 'pinned'].includes(value)) {return;}
-                        setSortBy(value as SortBy);
-                        setPosts(prev => sortPosts(prev, value as SortBy));
+                        const value = e.value as SortBy;
+                        setSortBy(value);
+                        setPosts(prev => sortPosts(prev, value));
                         setPage(0);
                     }}
                     align='right'

@@ -1,4 +1,4 @@
-import { useEffect, useRef, forwardRef } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import { parseMarkdown } from '/src/utils/parse';
 
 import renderMathInElement from 'katex/contrib/auto-render';
@@ -7,13 +7,15 @@ import 'katex/dist/katex.min.css';
 import './TextParser.css';
 
 interface TextParserProps {
+    ref?: RefObject<HTMLDivElement | null>;
     text: string;
     className?: string;
 }
 
-export default forwardRef<HTMLDivElement, TextParserProps>(function TextParser({ text, className = "" }, ref){
+export default function TextParser({ ref, text, className = "" }: TextParserProps) {
 
-    const containerRef = useRef<HTMLDivElement>(null);
+    const ownRef = useRef<HTMLDivElement>(null);
+    const containerRef = ref ?? ownRef;
 
     useEffect(() => {
         if (!containerRef.current) {return;}
@@ -28,15 +30,5 @@ export default forwardRef<HTMLDivElement, TextParserProps>(function TextParser({
         });
     }, [text]);
 
-    return (
-        <div
-            ref={(node) => {
-                containerRef.current = node;
-                if (typeof ref === 'function') {ref(node);}
-                else if (ref) {ref.current = node;}
-            }}
-            className={`textParserContainer ${className}`}
-        />
-    );
-
-});
+    return <div ref={containerRef} className={`textParserContainer ${className}`} />;
+}

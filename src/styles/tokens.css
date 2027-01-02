@@ -25,23 +25,15 @@
     --disclosure-duration: 240ms;
 
     --dropdown-timers: opacity var(--disclosure-duration) ease, transform var(--disclosure-duration) ease;
-    /* Compatibility tokens used by renderers and existing integrations. */
+    /* Read by the canvas renderers. */
     --primary-color: var(--color-text);
     --secondary-color: var(--color-muted);
-    --disabled-color: var(--color-disabled);
-    --bg-color-primary: var(--color-page);
-    --bg-color-secondary: var(--color-surface);
-    --bg-color-hover: var(--color-hover);
-    --border-highlight-color: var(--color-accent);
-    --table-border-radius-primary: var(--radius-panel);
-    --table-border-radius-secondary: var(--radius-control);
     --slider-filled-color: var(--color-text);
     --slider-bg-color: var(--color-border);
     --slider-thumb-color: var(--color-text);
     --slider-thumb-radius: 14px;
     --slider-border-radius: 3px;
     --sep-distance-primary: var(--space-5);
-    --sep-distance-secondary: var(--space-2);
     --padding-dropdown: var(--space-2) var(--space-3);
     /* Bootstrap utilities inherit the same theme. */
     --bs-body-font-family: var(--font-body);
@@ -99,27 +91,6 @@
     --color-backdrop: rgb(20 20 18 / 45%);
     --shadow-popover: 0 8px 24px rgb(30 28 24 / 10%);
 }
-
-/* [data-theme='dark'] {
-    --theme-label: Dark;
-    color-scheme: dark;
-    --color-text: #e8e5de;
-    --color-muted: #b0aca3;
-    --color-disabled: #817e77;
-    --color-page: #1c1d1b;
-    --color-surface: #242622;
-    --color-hover: #30332d;
-    --color-border: #41453d;
-    --color-border-strong: #686e60;
-    --color-accent: #bacba9;
-    --color-on-accent: #1c1d1b;
-    --color-success: #a3c592;
-    --color-warning: #dfb373;
-    --color-caution: #d3c17e;
-    --color-danger: #ed9b8f;
-    --color-backdrop: rgb(0 0 0 / 65%);
-    --shadow-popover: 0 8px 24px rgb(0 0 0 / 25%);
-} */
 
 [data-theme='tokyo-night'] {
     --theme-label: Tokyo Night;

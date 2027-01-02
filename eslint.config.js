@@ -3,59 +3,9 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
-const react_prop_parameters = [
-    'className',
-    'style',
-    'id',
-    'ref',
-    'children',
-    'key',
-    'defaultValue',
-    'value',
-    'placeholder',
-    'type',
-    'htmlFor',
-    'disabled',
-    'readOnly',
-    'autoFocus',
-    'tabIndex',
-    'onChange',
-    'onSubmit',
-    'onClick',
-    'onInput',
-    'onBlur',
-    'onFocus',
-    'onKeyDown',
-    'onKeyUp',
-    'onMouseDown',
-    'onMouseUp',
-    'onMouseMove',
-    'onPointerDown',
-    'onPointerUp',
-    'onPointerMove',
-    'onClose',
-    'onExited',
-    'onSelect',
-    'clientX',
-    'clientY',
-    'isSet',
-    'nextValue',
-    'setPage',
-    'aria-label',
-    'role',
-]
-
 const naming_rules = {
     '@typescript-eslint/naming-convention': [
         'error',
-        {
-            selector: 'parameter',
-            format: ['camelCase'],
-            filter: {
-                regex: `^(${react_prop_parameters.join('|')})$`,
-                match: true,
-            },
-        },
         {
             selector: 'parameter',
             format: ['PascalCase'],
@@ -109,7 +59,6 @@ export default defineConfig([
             'react-refresh': reactRefresh,
         },
         extends: [
-            tseslint.configs.recommended,
             tseslint.configs.strictTypeChecked,
         ],
         languageOptions: {
@@ -126,20 +75,11 @@ export default defineConfig([
             ...naming_rules,
             ...reactRefresh.configs.vite.rules,
 
-            '@typescript-eslint/no-explicit-any': 'error',
             '@typescript-eslint/no-unused-vars': [
                 'error',
                 { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
             ],
             '@typescript-eslint/consistent-type-imports': 'error',
-            '@typescript-eslint/no-floating-promises': 'error',
-            '@typescript-eslint/no-misused-promises': 'error',
-            '@typescript-eslint/no-unnecessary-condition': 'error',
-            '@typescript-eslint/no-unsafe-argument': 'error',
-            '@typescript-eslint/no-unsafe-assignment': 'error',
-            '@typescript-eslint/no-unsafe-call': 'error',
-            '@typescript-eslint/no-unsafe-member-access': 'error',
-            '@typescript-eslint/no-unsafe-return': 'error',
 
             'arrow-body-style': ['error', 'as-needed'],
             curly: ['error', 'all'],

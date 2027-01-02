@@ -1,9 +1,8 @@
 import './Pagination.css';
-import type { Dispatch, SetStateAction } from 'react';
 
 interface PaginationProps {
     page: number;
-    setPage: Dispatch<SetStateAction<number>>;
+    setPage: (page: number) => void;
     postsLength: number;
     pageSize: number;
 }
@@ -35,25 +34,19 @@ export default function Pagination({ page, setPage, postsLength, pageSize }: Pag
         return pages;
     };
 
-    const pageNumbers = getPageNumbers();
+    const arrow = (label: string, target: number, disabled: boolean) => (
+        <button onClick={() => { setPage(target); }} disabled={disabled} className={`paginationButton${disabled ? " disabled" : ""}`}>
+            {label}
+        </button>
+    );
+    const atStart = page <= 0;
+    const atEnd = page >= pageCount - 1;
 
     return (
         <div className="pagination">
-            <button
-                onClick={() => { setPage(0); }}
-                disabled={page <= 0}
-                className={`paginationButton${page <= 0 ? " disabled" : ""}`}
-            >
-                &#8606;
-            </button>
-            <button
-                onClick={() => { setPage(prev => Math.max(0, prev - 1)); }}
-                disabled={page <= 0}
-                className={`paginationButton${page <= 0 ? " disabled" : ""}`}
-            >
-                &#8592;
-            </button>
-            {pageNumbers.map((num, idx) => (
+            {arrow("\u219E", 0, atStart)}
+            {arrow("\u2190", page - 1, atStart)}
+            {getPageNumbers().map((num, idx) => (
                 <button
                     key={idx}
                     onClick={() => { if (num !== "ellipsis") { setPage(num); } }}
@@ -62,20 +55,8 @@ export default function Pagination({ page, setPage, postsLength, pageSize }: Pag
                     {num === "ellipsis" ? "…" : num + 1}
                 </button>
             ))}
-            <button
-                onClick={() => { setPage(prev => Math.min(pageCount - 1, prev + 1)); }}
-                disabled={page >= pageCount - 1}
-                className={`paginationButton${page >= pageCount - 1 ? " disabled" : ""}`}
-            >
-                &#8594;
-            </button>
-            <button
-                onClick={() => { setPage(pageCount - 1); }}
-                disabled={page >= pageCount - 1}
-                className={`paginationButton${page >= pageCount - 1 ? " disabled" : ""}`}
-            >
-                &#8608;
-            </button>
+            {arrow("\u2192", page + 1, atEnd)}
+            {arrow("\u21A0", pageCount - 1, atEnd)}
         </div>
     );
 }

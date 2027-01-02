@@ -132,7 +132,6 @@
         --component-transitions: grid-template-rows var(--disclosure-duration) ease,
                     opacity var(--disclosure-duration) ease,
                     visibility var(--disclosure-duration) ease;
-
     }
     .navbar-custom .navbar-collapse.show {
         grid-template-rows: 1fr;
@@ -141,10 +140,8 @@
         pointer-events: auto;
     }
     .navbar-custom .navbar-collapse:not(.show) {
-        grid-template-rows: 0fr;
         opacity: 0;
         visibility: hidden;
-        pointer-events: none;
     }
     .navbar-collapse:not(.show) .customSelectOptions.show {
         visibility: inherit;
@@ -194,9 +191,5 @@
     .navbar-custom .customSelectOptions.show {
         grid-template-rows: 1fr;
         pointer-events: auto;
-    }
-    .navbar-custom .customSelectOptions:not(.show) {
-        grid-template-rows: 0fr;
-        pointer-events: none;
     }
 }

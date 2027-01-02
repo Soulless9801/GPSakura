@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { formatDate } from '/src/utils/time';
-import { loadValue } from '/src/utils/storage';
+import { observeElementSize } from '/src/utils/resize';
+import { useStoredState } from '/src/utils/storage';
 
 import GenericButton from '/src/components/tools/GenericButton/GenericButton';
 import TextParser from '/src/components/tools/TextParser/TextParser';
@@ -17,16 +18,8 @@ interface BlogPostProps {
 
 export default function BlogPost({ title, body, creationTime, updateTime, postId }: BlogPostProps) {
 
-    const collapsedKey = `blogPostCollapsed_${String(postId)}`;
-    const scrolledKey = `blogPostScrolled_${String(postId)}`;
-
-    const [collapsed, setCollapsed] = useState(loadValue(collapsedKey, false));
-    const [scrolled, setScrolled] = useState(loadValue(scrolledKey, false));
-
-    useEffect(() => {
-        localStorage.setItem(collapsedKey, JSON.stringify(collapsed));
-        localStorage.setItem(scrolledKey, JSON.stringify(scrolled));
-    }, [collapsed, scrolled]);
+    const [collapsed, setCollapsed] = useStoredState(`blogPostCollapsed_${String(postId)}`, false);
+    const [scrolled, setScrolled] = useStoredState(`blogPostScrolled_${String(postId)}`, false);
 
     const bodyRef = useRef<HTMLDivElement>(null);
 
@@ -46,12 +39,7 @@ export default function BlogPost({ title, body, creationTime, updateTime, postId
 
         update();
 
-        const ro = new ResizeObserver(update);
-        ro.observe(el);
-
-        return () => {
-            ro.disconnect();
-        };
+        return observeElementSize(el, update);
     }, [collapsed, scrolled]);
 
     return (

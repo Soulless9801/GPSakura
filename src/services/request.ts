@@ -1,3 +1,4 @@
+import { deserialize } from "/src/utils/serial";
 import type { Identity } from "/src/utils/verify";
 
 export interface ClientRequest {
@@ -38,6 +39,12 @@ export function postFunction(functionName: string, body?: object): Promise<Respo
         },
         body: JSON.stringify(body),
     });
+}
+
+/** Reads a Firestore collection, or one document of it. */
+export async function queryCollection<T>(query: { col: string; loc: string; id?: string }): Promise<T> {
+    const res = await postFunction("firebase-collection-query", query);
+    return deserialize<T>(await res.text());
 }
 
 export async function clientRequest(request: ClientRequest, className: string, functionName: string): Promise<string | null> {
