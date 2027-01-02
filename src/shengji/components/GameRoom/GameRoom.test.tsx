@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GameRequest } from "/src/services/request";
 import type { Card } from "/src/shengji/core/entities";
 import type { GameState } from "/src/shengji/core/game";
+import type { PresenceData } from "/src/shengji/server/presence";
 import type { Identity } from "/src/utils/verify";
 import { serialize } from "/src/utils/serial";
 import { buildHand, card, craft } from "/src/test/shengji";
@@ -13,15 +14,15 @@ import * as advisor from "/src/shengji/advisor/advisor";
 interface Entry {
     clientId: string;
     timestamp: number;
-    data: { username: string; team: number };
+    data: PresenceData;
 }
 
 const fake = vi.hoisted(() => {
     const presence = {
         get: vi.fn<() => Promise<Entry[]>>(),
-        enter: vi.fn<() => Promise<void>>(),
+        enter: vi.fn<(data: PresenceData) => Promise<void>>(),
         update: vi.fn<(data: Entry["data"]) => Promise<void>>(),
-        subscribe: vi.fn<(listener: (message: { action: string; clientId: string }) => void) => Promise<void>>(),
+        subscribe: vi.fn<(listener: (message: { clientId: string; data?: PresenceData }) => void) => Promise<void>>(),
         unsubscribe: vi.fn(),
     };
     const channel = {
@@ -47,7 +48,8 @@ import GameRoom from "./GameRoom";
 
 const state = (overrides: Partial<GameState> = {}): GameState =>
     craft({ hands: {}, overrides: { id: "g1", revision: 1, turn: 0, winner: 0, leader: 0, ...overrides } }).state;
-const entry = (clientId: string, team: number, timestamp = 0, username = clientId): Entry => ({ clientId, timestamp, data: { username, team } });
+const entry = (clientId: string, team: number, pickedAt = 0, username = clientId): Entry =>
+    ({ clientId, timestamp: 0, data: { username, team, pickedAt } });
 const present = (ids: string[]): Entry[] => ids.map((clientId, index) => entry(clientId, index % 2));
 
 const stateReply = (game: GameState | null, revision = game?.revision ?? 0): string => serialize({ game, revision });
@@ -64,10 +66,11 @@ async function emitUpdate(game: GameState | null, revision: number): Promise<voi
 
 const emitState = (game = state()): Promise<void> => emitUpdate(game, game.revision);
 
-async function emitEntries(entries: Entry[], message = { action: "update", clientId: "p1" }): Promise<void> {
+/** the room now holds these entries, and each of `messages` has just arrived */
+async function emitEntries(entries: Entry[], messages = entries): Promise<void> {
     fake.channel.presence.get.mockResolvedValue(entries);
     await act(async () => {
-        for (const [listener] of fake.channel.presence.subscribe.mock.calls) {listener(message);}
+        for (const [listener] of fake.channel.presence.subscribe.mock.calls) {messages.forEach(message => { listener(message); });}
         await Promise.resolve();
     });
 }
@@ -88,6 +91,20 @@ const press = async (name: string): Promise<void> => {
     });
 };
 
+/** what the channel tells its listeners whenever it is attached, the first time or again */
+const attached = (): void => {
+    for (const [events, listener] of fake.channel.on.mock.calls) {if (events.includes("attached")) {listener();}}
+};
+
+const reconnect = async (): Promise<void> => {
+    await act(async () => {
+        attached();
+        await Promise.resolve();
+    });
+};
+
+const announced = (): PresenceData | undefined => fake.channel.presence.update.mock.lastCall?.[0];
+
 async function mount(): Promise<() => void> {
     const { unmount } = render(<GameRoom roomId="test" username="Player" />);
     await waitFor(() => { expect(fake.channel.subscribe).toHaveBeenCalled(); });
@@ -100,7 +117,10 @@ const connections = (): number => requests("connection");
 
 beforeEach(() => {
     vi.clearAllMocks();
-    fake.channel.attach.mockResolvedValue();
+    fake.channel.attach.mockImplementation(() => {
+        attached();
+        return Promise.resolve();
+    });
     fake.channel.subscribe.mockResolvedValue();
     fake.channel.presence.subscribe.mockResolvedValue();
     fake.channel.presence.enter.mockResolvedValue();
@@ -302,10 +322,7 @@ describe("late and missed messages", () => {
             state: () => stateReply(state({ revision: 5, paused: true })),
             hand: () => handReply([card("clubs", 9)], 5),
         });
-        await act(async () => {
-            for (const [, listener] of fake.channel.on.mock.calls) {listener();}
-            await Promise.resolve();
-        });
+        await reconnect();
         await screen.findByRole("button", { name: "9clubs" });
         expect(screen.getByRole<HTMLButtonElement>("button", { name: "Play Cards" }).disabled).toBe(true);
     });
@@ -328,13 +345,12 @@ describe("before and after a game", () => {
         await mount();
         await emitState(over());
         await press("Switch Team");
-        expect(fake.channel.presence.update).toHaveBeenLastCalledWith({ username: "Player", team: 1 });
-        await emitEntries([entry("p0", 1, 1, "Player"), entry("p1", 1)]);
-        const announced = fake.channel.presence.update.mock.calls.length;
+        expect(announced()).toMatchObject({ username: "Player", team: 1 });
+        const calls = fake.channel.presence.update.mock.calls.length;
         await emitState(over({ revision: 3, paused: true }));
-        expect(fake.channel.presence.update).toHaveBeenCalledTimes(announced);
+        expect(fake.channel.presence.update).toHaveBeenCalledTimes(calls);
         await press("Switch Team");
-        expect(fake.channel.presence.update).toHaveBeenLastCalledWith({ username: "Player", team: 0 });
+        expect(announced()).toMatchObject({ team: 0 });
     });
 
     it("shows no trump until one is declared", async () => {
@@ -349,48 +365,103 @@ describe("before and after a game", () => {
 });
 
 describe("one player in two tabs", () => {
-    async function lobby(entries: Entry[]): Promise<void> {
+    /** the lobby, with `others` already there */
+    async function lobby(others: Entry[]): Promise<void> {
         answer({ state: () => null });
         render(<GameRoom roomId="test" username="Player" />);
         await waitFor(() => { expect(fake.channel.presence.enter).toHaveBeenCalled(); });
-        await emitEntries(entries);
+        await emitEntries(others);
     }
 
-    it("is listed once, and both tabs show the team picked in either", async () => {
-        await lobby([entry("p0", 1, 1, "Player"), entry("p0", -1, 2, "Player"), entry("p1", 0)]);
+    it("is listed once, and this tab takes over the team picked in the other", async () => {
+        await lobby([entry("p0", 1, 10, "Player"), entry("p0", -1, 0, "Player"), entry("p1", 0)]);
         expect(screen.getAllByText("Player", { selector: ".sjg-player__player" })).toHaveLength(1);
-        await press("Switch Team"); // from team 1, which the other tab picked
-        expect(fake.channel.presence.update).toHaveBeenLastCalledWith({ username: "Player", team: 0 });
+        expect(announced()).toEqual({ username: "Player", team: 1, pickedAt: 10 });
+        await press("Switch Team");
+        expect(announced()).toMatchObject({ team: 0 });
     });
 
-    it("keeps the team when the tab that picked it is closed", async () => {
-        await lobby([entry("p0", 1, 1, "Player"), entry("p0", -1, 2, "Player")]);
-        await emitEntries([entry("p0", -1, 2, "Player")], { action: "leave", clientId: "p0" });
-        expect(fake.channel.presence.update).toHaveBeenLastCalledWith({ username: "Player", team: 1 });
+    it("keeps a team picked in the other tab just before it was closed", async () => {
+        await lobby([entry("p0", 0, 10, "Player")]);
+        const last = entry("p0", 1, 20, "Player");
+        await emitEntries([entry("p0", 0, 10, "Player")], [last, last]); // the pick and the leave, but it is gone already
+        expect(announced()).toEqual({ username: "Player", team: 1, pickedAt: 20 });
     });
 
-    it("shows a card drawn or played in one tab in the other", async () => {
+    it("does not answer an older pick, so two tabs never correct each other in turn", async () => {
+        await lobby([entry("p0", 0, 10, "Player")]);
+        const calls = fake.channel.presence.update.mock.calls.length;
+        await emitEntries([entry("p0", 1, 5, "Player")]);
+        await emitEntries([entry("p0", 0, 10, "Player")]);
+        expect(fake.channel.presence.update).toHaveBeenCalledTimes(calls);
+        expect(button("Switch Team")).not.toBeNull();
+    });
+
+    it("announces the seat after a reload in the middle of a game, unless there is a pick", async () => {
+        await mount();
+        expect(announced()).toEqual({ username: "Player", team: 0, pickedAt: 0 });
+        await emitState(state({ id: "g2", revision: 2, players: ["p1", "p0"], info: new Map([["p0", { index: 1, username: "p0", play: null }]]) }));
+        expect(announced()).toEqual({ username: "Player", team: 0, pickedAt: 0 });
+    });
+
+    it("loads the hand when this player has acted but no reply came to this tab", async () => {
         await mount();
         await screen.findByRole("button", { name: "3hearts" });
-        const other = new BroadcastChannel("shengji:test:p0");
-        try {
-            other.postMessage(handReply([card("clubs", 9)], 2));
-            await screen.findByRole("button", { name: "9clubs" });
-            expect(button("3hearts")).toBeNull();
-
-            const received = new Promise(resolve => { other.onmessage = ({ data }) => { resolve(data); }; });
-            const reply = handReply([card("spades", 9)], 3);
-            answer({ hand: () => reply });
-            await press("Refresh Hand");
-            expect(await received).toBe(reply);
-        } finally {
-            other.close();
-        }
+        vi.useFakeTimers();
+        answer({ hand: () => handReply([card("clubs", 9)], 2) });
+        await emitState(state({ revision: 2, turn: 1 }));
+        await act(() => vi.advanceTimersByTimeAsync(1000));
+        expect(button("9clubs")).not.toBeNull();
+        expect(button("3hearts")).toBeNull();
     });
 
-    it("takes the seat's team in a running game, whatever was announced", async () => {
+    it("does not load the hand again when the reply did come, or when somebody else acts", async () => {
         await mount();
-        await emitEntries([entry("p0", -1, 5, "Player"), entry("p1", 1)]);
-        expect(fake.channel.presence.update).toHaveBeenLastCalledWith({ username: "Player", team: 0 });
+        await screen.findByRole("button", { name: "3hearts" });
+        vi.useFakeTimers();
+        answer({ play: () => handReply([card("clubs", 9)], 2) });
+        const before = requests("hand");
+        await press("3hearts");
+        await press("Play Cards");
+        await emitState(state({ revision: 2, turn: 1 }));
+        await emitState(state({ revision: 3, turn: 2 }));
+        await act(() => vi.advanceTimersByTimeAsync(1000));
+        expect(requests("hand")).toBe(before);
+    });
+});
+
+describe("when something fails while joining", () => {
+    it("recovers when the channel attaches later by itself", async () => {
+        fake.channel.attach.mockRejectedValue(new Error("timed out"));
+        render(<GameRoom roomId="test" username="Player" />);
+        await waitFor(() => { expect(fake.channel.attach).toHaveBeenCalled(); });
+        expect(requests("state")).toBe(0);
+        await reconnect();
+        await screen.findByRole("button", { name: "Play Cards" });
+        expect(fake.channel.presence.enter).toHaveBeenCalled();
+    });
+
+    it("enters the room even if the game cannot be loaded, and loads it at the next connection", async () => {
+        answer({ state: () => Promise.reject(new Error("offline")) });
+        render(<GameRoom roomId="test" username="Player" />);
+        await waitFor(() => { expect(fake.channel.presence.enter).toHaveBeenCalledTimes(1); });
+        answer({ state: () => stateReply(state()) });
+        await reconnect();
+        await screen.findByRole("button", { name: "Play Cards" });
+    });
+
+    it("stops asking about a game whose end it missed", async () => {
+        await mount();
+        vi.useFakeTimers();
+        answer({ connection: () => null, state: () => stateReply(null, 5) });
+        await emitPresence(["p0", "p1", "p2"]);
+        await act(() => vi.advanceTimersByTimeAsync(9000));
+        expect(button("Start Game")).not.toBeNull();
+        expect(connections()).toBeLessThanOrEqual(3);
+    });
+
+    it("sends nothing before it has an identity", async () => {
+        await mount();
+        expect(fake.request.mock.calls.every(([request]) => request.identity !== null)).toBe(true);
     });
 });

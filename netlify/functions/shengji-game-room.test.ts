@@ -438,6 +438,13 @@ describe("drawing and the kitty", () => {
         expect((await send("p1", "kitty")).json.error).toBe("Not the dealer");
     });
 
+    it("both tabs of the dealer can load the kitty at once", async () => {
+        await dealt();
+        fake.clock.now += 5000;
+        const replies = await Promise.all([raw("p0", "kitty"), raw("p0", "kitty")]);
+        expect(replies.map((reply) => reply.status)).toEqual([200, 200]);
+    });
+
     it("the dealer can exchange kitty cards for hand cards", async () => {
         await dealt();
         const kitty = (await send("p0", "kitty")).json.kitty as { suit: string; rank: number }[];

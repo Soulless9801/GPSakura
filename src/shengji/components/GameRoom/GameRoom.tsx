@@ -3,8 +3,8 @@ import { useEffect, useState, useRef, useMemo } from "react";
 import { deserialize } from "/src/utils/serial";
 
 import { useAbly } from "/src/shengji/server/ably";
-import { onePerPlayer } from "/src/shengji/server/presence";
-import type { PresenceData, PresenceEntry } from "/src/shengji/server/presence";
+import { comparePicks, onePerPlayer } from "/src/shengji/server/presence";
+import type { Pick, PresenceData, PresenceEntry } from "/src/shengji/server/presence";
 import type { GameRequest} from "/src/services/request";
 import { clientRequest } from "/src/services/request";
 
@@ -29,6 +29,9 @@ import { getIdentity, issueIdentity } from "/src/utils/verify";
 // Specific Request
 
 const SJRequest = async (request: GameRequest) => clientRequest(request, "sjg-button__game", "shengji-game-room");
+
+// how long the reply to an action may come after the update it caused, in ms
+const REPLY_TIME = 500;
 
 // Game components
 
@@ -86,28 +89,12 @@ function GameInfo({ identity, roomId, team, game, missing, connections }: GameIn
 
     // Every hand comes through here. Replies can arrive late, so one for another game or from
     // before the shown hand is dropped.
-    const showHand = (res: string): void => {
+    const showHand = (res: string | null): void => {
+        if (res === null) {return;}
         const { hand, id, revision } = deserialize<{ hand: SJCore.HandData, id: string, revision: number }>(res);
         if (id !== shownHand.current.id || revision < shownHand.current.revision) {return;}
         shownHand.current.revision = revision;
         setHand(SJCore.Hand.deserialize(hand));
-    };
-
-    // the player's other tabs, which hold the same hand
-    const tabs = useRef<BroadcastChannel | null>(null);
-
-    useEffect(() => {
-        if (!identity) {return;}
-        const channel = new BroadcastChannel(`shengji:${roomId}:${identity.clientId}`);
-        channel.onmessage = ({ data }: MessageEvent<string>) => { showHand(data); };
-        tabs.current = channel;
-        return () => { channel.close(); };
-    }, [roomId, identity]);
-
-    const updateHand = (res: string | null): void => {
-        if (res === null) {return;}
-        showHand(res);
-        tabs.current?.postMessage(res);
     };
 
     const runAsync = <T,>(action: () => Promise<T>): void => {
@@ -123,7 +110,7 @@ function GameInfo({ identity, roomId, team, game, missing, connections }: GameIn
             identity,
         });
 
-        updateHand(res);
+        showHand(res);
     }
 
     async function getHand() {
@@ -133,7 +120,7 @@ function GameInfo({ identity, roomId, team, game, missing, connections }: GameIn
             identity,
         });
 
-        updateHand(res);
+        showHand(res);
     }
 
     async function callTrump() {
@@ -166,7 +153,7 @@ function GameInfo({ identity, roomId, team, game, missing, connections }: GameIn
             }
         });
 
-        updateHand(res);
+        showHand(res);
     }
 
     async function throwCards() {
@@ -182,7 +169,7 @@ function GameInfo({ identity, roomId, team, game, missing, connections }: GameIn
             }
         });
 
-        updateHand(res);
+        showHand(res);
     }
 
     async function getKitty() {
@@ -218,7 +205,7 @@ function GameInfo({ identity, roomId, team, game, missing, connections }: GameIn
             }
         });
 
-        updateHand(res);
+        showHand(res);
     }
 
     const [help, setHelp] = useState<boolean>(false); // toggle advice display
@@ -258,6 +245,22 @@ function GameInfo({ identity, roomId, team, game, missing, connections }: GameIn
     useEffect(() => {
         if (isPlaying) {runAsync(getHand);}
     }, [game?.id, isPlaying, phase, connections]);
+
+    // What a player does changes their hand, and the reply to it brings the new one. Load it if that
+    // does not come: it was lost, or it went to another tab.
+    const wasMyTurn = useRef(false);
+    const [lastAction, setLastAction] = useState(0); // the revision of it
+    useEffect(() => {
+        if (wasMyTurn.current && isPlaying) {setLastAction(game.revision);}
+        wasMyTurn.current = isPlaying && game.players[game.turn] === identity?.clientId;
+    }, [game]);
+
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            if (shownHand.current.revision < lastAction) {runAsync(getHand);}
+        }, REPLY_TIME);
+        return () => { clearTimeout(timer); };
+    }, [lastAction]);
 
     if (!game) {return null;}
 
@@ -415,17 +418,6 @@ export default function GameRoom({ roomId, username }: { roomId: string, usernam
         });
     }
 
-    async function changeUsername(user: string) {
-        return SJRequest({
-            roomId,
-            action: "username",
-            identity,
-            payload: {
-                username: user,
-            }
-        });
-    }
-
     async function endGame() {
         if (team < 0) {return false;}
         if (!window.confirm("Are you sure you want to end the current game?")) {return false;}
@@ -436,34 +428,26 @@ export default function GameRoom({ roomId, username }: { roomId: string, usernam
         });
     }
 
-    // Everyone in the room, once each. What a player's tabs have announced is the only record of the
-    // team they picked, so all of their tabs agree on it.
-
-    const [present, setPresent] = useState<PresenceEntry[] | null>(null);
+    // Player team
 
     const clientId = identity?.clientId ?? "";
-    const pickedTeam = present?.find(player => player.clientId === clientId)?.data?.team;
+    const [pick, setPick] = useState<Pick>({ team: -1, pickedAt: 0 });
 
     // a running game decides the team; before and after it the player does
     const seat = game?.info.get(clientId)?.index;
     const isRunning = game !== null && !game.over;
     const seatTeam = seat === undefined ? -1 : seat % 2;
-    const team = isRunning ? seatTeam : pickedTeam ?? -1;
+    const team = isRunning ? seatTeam : pick.team;
 
-    const teamRef = useRef(team);
-    useEffect(() => { teamRef.current = team; }, [team]);
+    useEffect(() => { // back in a game they had already joined
+        if (seat !== undefined && pick.team === -1) {setPick({ team: seat % 2, pickedAt: 0 });}
+    }, [seat, pick]);
 
-    const announceTeam = (team: number): void => {
-        runAsync(async () => channelRef.current?.presence.update({ username, team }));
-    };
-
+    const pickRef = useRef(pick);
     useEffect(() => {
-        if (isRunning && pickedTeam !== undefined && pickedTeam !== seatTeam) {announceTeam(seatTeam);}
-    }, [isRunning, pickedTeam, seatTeam]);
-
-    useEffect(() => {
-        runAsync(() => changeUsername(username));
-    }, [username]);
+        pickRef.current = pick;
+        runAsync(async () => channelRef.current?.presence.update({ username, ...pick }));
+    }, [username, pick]);
 
     // Ably connection
 
@@ -483,11 +467,29 @@ export default function GameRoom({ roomId, username }: { roomId: string, usernam
     }, [ably]);
 
     const [connections, setConnections] = useState<number>(0);
+    const [present, setPresent] = useState<PresenceEntry[] | null>(null); // everyone in the room, once each
+
+    // Every state comes through here, whether an update, a reply or the end of a game.
+    // Any of them can arrive late, so one older than what is on screen is dropped.
+    const latestRevision = useRef(0);
+    const showGame = (game: SJGame.GameState | null, revision: number): void => {
+        if (revision < latestRevision.current) {return;}
+        latestRevision.current = revision;
+        setGame(game);
+    };
+
+    async function loadGame() {
+        const res = await SJRequest({ roomId, action: "state", identity });
+        if (res === null) {return;} // the room never had a game
+        const { game, revision } = deserialize<{ game: SJGame.GameState | null, revision: number }>(res);
+        showGame(game, revision);
+    }
 
     const isPresenceData = (value: unknown): value is PresenceData => (
         typeof value === "object" && value !== null
             && "username" in value && typeof value.username === "string"
             && "team" in value && typeof value.team === "number"
+            && "pickedAt" in value && typeof value.pickedAt === "number"
     );
 
     useEffect(() => {
@@ -496,80 +498,43 @@ export default function GameRoom({ roomId, username }: { roomId: string, usernam
         const options: Ably.ChannelOptions = { modes: ['SUBSCRIBE', 'PRESENCE', 'PRESENCE_SUBSCRIBE'] };
         const channel = ably.channels.get(`room:${roomId}:shengji`, options);
         channelRef.current = channel;
-        setPresent(null);
-        setGame(null);
-
-        let cancelled : boolean = false;
-        const isCurrent = (): boolean => !cancelled;
-
-        // Every state comes through here, whether an update, a reply or the end of a game.
-        // Any of them can arrive late, so one older than what is on screen is dropped.
-        let latestRevision = 0;
-        const showGame = (game: SJGame.GameState | null, revision: number): void => {
-            if (cancelled || revision < latestRevision) {return;}
-            latestRevision = revision;
-            setGame(game);
-        };
-
-        const loadGame = async () => {
-            const res = await SJRequest({ roomId, action: "state", identity });
-            if (res === null) {return;} // the room never had a game
-            const { game, revision } = deserialize<{ game: SJGame.GameState | null, revision: number }>(res);
-            showGame(game, revision);
-        };
 
         const refreshPresence = async () => {
             const entries = await channel.presence.get();
-            if (cancelled) {return;}
             setPresent(onePerPlayer(entries.map(({ clientId, timestamp, data }) =>
                 ({ clientId, timestamp, data: isPresenceData(data) ? data : undefined }))));
         };
 
-        // updates may have been missed while the connection was gone
-        const onReconnect = (): void => {
+        // Runs for the first connection and for every later one: updates may have been missed in
+        // between. None of these waits for another, so that one failing does not stop the rest.
+        const onAttached = (): void => {
             setConnections(count => count + 1);
             runAsync(loadGame);
+            runAsync(() => channel.presence.enter({ username, ...pickRef.current }));
+            runAsync(refreshPresence);
         };
 
-        const connect = async () => {
+        channel.on(["attached", "update"], onAttached);
 
-            if (ably.connection.state !== "connected") {
-                await new Promise<void>(resolve => {
-                    ably.connection.once("connected", () => { resolve(); });
-                });
+        runAsync(() => channel.presence.subscribe((msg) => {
+            const data: unknown = msg.data;
+            if (msg.clientId === clientId && isPresenceData(data)) {
+                const { team, pickedAt } = data; // from this tab or another one of the player
+                setPick(mine => comparePicks(data, mine) > 0 ? { team, pickedAt } : mine);
             }
+            runAsync(refreshPresence);
+        }));
 
-            await channel.attach();
-            if (cancelled) {return;}
+        runAsync(() => channel.subscribe('state_change', (msg) => {
+            const { game, revision } = msg.data as { game: string | null, revision: number };
+            showGame(game === null ? null : deserialize<SJGame.GameState>(game), revision);
+        }));
 
-            channel.on(["attached", "update"], onReconnect); // from now on: this is the first connection
-
-            void channel.presence.subscribe((msg) => {
-                if (cancelled) {return;}
-                // another tab of this player has gone, and the team they picked there with it
-                if (msg.action === "leave" && msg.clientId === clientId) {announceTeam(teamRef.current);}
-                else {runAsync(refreshPresence);}
-            });
-
-            await channel.subscribe('state_change', (msg) => {
-                const { game, revision } = msg.data as { game: string | null, revision: number };
-                showGame(game === null ? null : deserialize<SJGame.GameState>(game), revision);
-            });
-
-            // Read the current game explicitly: an unchanged connection no longer broadcasts.
-            // Subscribing and loading state must not depend on presence.enter succeeding.
-            await loadGame();
-            if (!isCurrent()) {return;}
-            await channel.presence.enter({ username, team: -1 });
-            await refreshPresence();
-        }
-
-        runAsync(connect);
+        runAsync(() => channel.attach());
 
         return () => {
-            cancelled = true;
             channelRef.current = null;
-            channel.off(onReconnect);
+            channel.off(onAttached);
             channel.unsubscribe();
             channel.presence.unsubscribe();
         };
@@ -592,7 +557,9 @@ export default function GameRoom({ roomId, username }: { roomId: string, usernam
             const res = await SJRequest({ roomId, action: "connection", identity }).catch(() => null);
             // Other clients share the room's limiter. Retry a rejected update so a return
             // during that window cannot leave the game paused indefinitely.
-            if (res === null && !cancelled) {retry = setTimeout(() => { void sync(); }, 1500);}
+            if (res !== null) {return;}
+            runAsync(loadGame); // it also fails once the game has ended, and then there is nothing to retry
+            if (!cancelled) {retry = setTimeout(() => { void sync(); }, 1500);}
         };
         void sync();
         return () => {
@@ -614,7 +581,7 @@ export default function GameRoom({ roomId, username }: { roomId: string, usernam
                 <div className="ui-panel ui-stack sjg-lobby">
                     <PlayerList players={present ?? []} />
                     <div className="sjg-button__group">
-                        <button className="sjg-button__game" onClick={() => { announceTeam(1 - Math.abs(team)); }}>{team === -1 ? `Join Game` : `Switch Team`}</button>
+                        <button className="sjg-button__game" onClick={() => { setPick({ team: 1 - Math.abs(team), pickedAt: Date.now() }); }}>{team === -1 ? `Join Game` : `Switch Team`}</button>
                         <button className="sjg-button__game" onClick={() => { runAsync(startGame); }}>Start Game</button>
                     </div>
                 </div>

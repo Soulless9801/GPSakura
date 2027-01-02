@@ -167,4 +167,17 @@ describe("verify helpers", () => {
             await expect(getIdentity("id", "sig", gen)).rejects.toThrow("unexpected fetch");
         });
     });
+
+    it("gives two tabs that open together one identity", async () => {
+        vi.stubGlobal("localStorage", storage);
+        let queue: Promise<unknown> = Promise.resolve();
+        vi.stubGlobal("navigator", {
+            locks: { request: (_name: string, run: () => Promise<unknown>) => (queue = queue.then(run)) },
+        });
+        responses = [reply(200, { valid: true })];
+        let made = 0;
+        const gen = (): Promise<Identity> => Promise.resolve({ clientId: `id${String(++made)}`, signature: "sig" });
+        const tabs = await Promise.all([getIdentity("id", "sig", gen), getIdentity("id", "sig", gen)]);
+        expect(tabs).toEqual([{ clientId: "id1", signature: "sig" }, { clientId: "id1", signature: "sig" }]);
+    });
 });

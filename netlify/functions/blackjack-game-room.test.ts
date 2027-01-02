@@ -511,7 +511,7 @@ describe("requests that overlap or fail halfway", () => {
     }
 
     it("two refills both count", async () => {
-        const hold = harness.hold('select "money"', { count: 2 });
+        const hold = harness.hold('update "players"', { count: 2 });
         const both = [as(1, "refill"), as(1, "refill")];
         await hold.reached;
         hold.release();
@@ -541,6 +541,46 @@ describe("requests that overlap or fail halfway", () => {
         expect((await late).status).toBe(409);
         expect(await storedGames()).toEqual(saved);
         expect(await money(1)).toBe(950);
+    });
+
+    it("two hits at once deal one card", async () => {
+        seedGame(findSeed((seed) => {
+            const game = fresh(seed);
+            return game.playerHit() && game.playerHit() && !game.checkOver();
+        }));
+        const room = { roomId: (await as(1, "start", { payload: { bet_amount: 50 } })).json.id };
+        const hold = harness.hold(SAVE_HAND, { count: 2 });
+        const both = [as(1, "hit", room), as(1, "hit", room)];
+        await hold.reached;
+        hold.release();
+        expect((await Promise.all(both)).map(({ status }) => status).sort()).toEqual([200, 409]);
+        expect((await storedGames())[0].player_cards).toBe(3);
+    });
+
+    it("a stand that overlaps a hit does not play the hand as it was before the card", async () => {
+        seedGame(findSeed((seed) => {
+            const game = fresh(seed);
+            return game.playerHit() && !game.checkOver();
+        }));
+        const room = { roomId: (await as(1, "start", { payload: { bet_amount: 50 } })).json.id };
+        const hold = harness.hold(SAVE_HAND);
+        const late = as(1, "stand", room);
+        await hold.reached;
+        expect((await as(1, "hit", room)).status).toBe(200);
+        hold.release();
+        expect((await late).status).toBe(409);
+        expect((await storedGames())[0]).toMatchObject({ player_cards: 3, settled: false });
+        expect(await money(1)).toBe(1000);
+    });
+
+    it("`load` shows a hand and the balance from the same moment", async () => {
+        const room = await started("player");
+        const hold = harness.hold('from "games"');
+        const load = as(1, "load");
+        await hold.reached;
+        await as(1, "stand", room);
+        hold.release();
+        expect((await load).json).toMatchObject({ over: true, money: 1050 });
     });
 
     it("a refill during a stand is not lost", async () => {

@@ -114,6 +114,7 @@ const RATE_LIMIT_RULES: Record<string, [number, number]> = {
     default: [1, 1],
     state: [5, 1],
     hand: [5, 1],
+    kitty: [5, 1],
 };
 
 interface ActionRequest {

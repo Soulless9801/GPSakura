@@ -28,8 +28,14 @@ export async function issueIdentity(): Promise<Identity | null> {
     return { clientId: ret.clientId, signature: ret.signature };
 }
 
+// One tab at a time: two tabs opened together must not each get an identity of their own.
+// Without a secure connection there are no locks.
+export async function getIdentity(...args: Parameters<typeof findIdentity>): Promise<Identity | null> {
+    return "locks" in navigator ? navigator.locks.request(args[0], () => findIdentity(...args)) : findIdentity(...args);
+}
+
 // reuse the stored identity while the server still accepts it, otherwise get a new one from `gen`
-export async function getIdentity(clientIdLoc: string, sigLoc: string, gen: () => Promise<Identity | null>, forceNew: boolean = false): Promise<Identity | null> {
+async function findIdentity(clientIdLoc: string, sigLoc: string, gen: () => Promise<Identity | null>, forceNew: boolean = false): Promise<Identity | null> {
 
     const clientId = localStorage.getItem(clientIdLoc);
     const signature = localStorage.getItem(sigLoc);

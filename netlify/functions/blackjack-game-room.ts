@@ -81,10 +81,8 @@ export default async function handler(request: Request): Promise<Response> {
                 .then(rows => (rows.length > 0) ? rows[0].money : null);
         }
 
-        const money : number | null = await getMoney();
-
         if (action === "money") {
-            return successJSON({ money });
+            return successJSON({ money: await getMoney() });
         }
 
         const REFILL_AMOUNT : number = 1000; // amount to refill when action is "refill"
@@ -211,14 +209,16 @@ export default async function handler(request: Request): Promise<Response> {
         if (action === "load") { // ACTION: LOAD GAME: the open hand, otherwise the newest
 
             const rows = await db
-                .select()
+                .select({ hand: games, money: players.money })
                 .from(games)
+                .innerJoin(players, eq(players.id, games.player_id))
                 .where(eq(games.player_id, clientId))
                 .orderBy(games.settled, desc(games.id))
                 .limit(1);
             if (rows.length === 0) {return errorJSON("No games found for this player");}
 
-            return retJSON(rows[0].id, toGame(rows[0]), money);
+            const [{ hand, money }] = rows;
+            return retJSON(hand.id, toGame(hand), money);
         }
 
         if (action === "hit" || action === "stand") { // ACTION: HIT OR STAND
@@ -229,7 +229,7 @@ export default async function handler(request: Request): Promise<Response> {
             const game : BJGame.Game = toGame(loaded);
             const played : boolean = action === "hit" ? game.playerHit() : game.playerStand();
             if (!played) {return errorJSON(`Player ${action} failed`);}
-            if (money === null) {return errorJSON("Player not found");}
+            if (await getMoney() === null) {return errorJSON("Player not found");}
 
             const balance = await saveGame(loaded, game);
             if (balance === null) {return errorJSON("The hand has changed", 409);}
