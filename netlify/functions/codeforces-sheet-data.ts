@@ -9,7 +9,7 @@ const { SPREADSHEET_ID } = process.env;
 
 export default async function handler(_request: Request): Promise<Response> {
 
-    let csv;
+    let tsv;
 
     try {
 
@@ -20,22 +20,20 @@ export default async function handler(_request: Request): Promise<Response> {
 
         if (!res.ok) {throw new Error();}
 
-        csv = await res.text();
-        csv = csv.replaceAll('\t', ';'); // replace delimiter
+        tsv = await res.text();
 
-        
     } catch {
         try {
-            const filePath = path.resolve('./netlify/functions/data/cfProblems.csv');
-            csv = fs.readFileSync(filePath, 'utf8');
+            const filePath = path.resolve('./netlify/functions/data/cfProblems.tsv');
+            tsv = fs.readFileSync(filePath, 'utf8');
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             return errorJSON(`codeforces-sheet-data: Internal server error ${message}`, 500);
         }
     }
 
-    return new Response(csv, {
+    return new Response(tsv, {
         status: 200,
-        headers: { 'Content-Type': 'text/csv' },
+        headers: { 'Content-Type': 'text/tab-separated-values' },
     });
 }

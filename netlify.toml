@@ -23,4 +23,4 @@
   included_files = ["netlify/functions/data/firebase*.json"]
 
 [functions.codeforces-sheet-data]
-  included_files = ["netlify/functions/data/cfProblems.csv"]
+  included_files = ["netlify/functions/data/cfProblems.tsv"]

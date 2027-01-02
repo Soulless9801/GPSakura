@@ -111,6 +111,11 @@ describe("toUsername", () => {
         expect(toUsername("x".repeat(100))).toBe("x".repeat(MAX_USERNAME_LENGTH));
     });
 
+    it("does not cut an emoji in half, or leave a space at the end", () => {
+        expect(toUsername("🎴".repeat(40))).toBe("🎴".repeat(MAX_USERNAME_LENGTH));
+        expect(toUsername(`${"x".repeat(MAX_USERNAME_LENGTH - 1)} y`)).toBe("x".repeat(MAX_USERNAME_LENGTH - 1));
+    });
+
     it.each([[undefined], [null], [""], ["   "], [5], [{}], [["a"]]])("returns null for %j", (value) => {
         expect(toUsername(value)).toBeNull();
     });

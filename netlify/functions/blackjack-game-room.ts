@@ -54,7 +54,7 @@ export default async function handler(request: Request): Promise<Response> {
 
         const body = JSON.parse((await request.text()) || "{}");
 
-        const identity : Identity | null = body.identity || null;
+        const identity : Identity | null = body?.identity || null;
         if (!identity) {return errorJSON("Missing identity", 400);}
         const identityClientId : string = String(identity.clientId || "").trim();
         if (!identityClientId) {return errorJSON("Missing clientId", 400);}

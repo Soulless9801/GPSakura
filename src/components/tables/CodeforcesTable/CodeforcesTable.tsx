@@ -30,14 +30,14 @@ export default function CodeforcesTable() {
         void fetch('/.netlify/functions/codeforces-sheet-data')
         .then(res=> res.text())
         .then(text => {
-            const data = text.split(/\r?\n/).slice(1).filter(Boolean).map((line: string): string[] => {
-                const [rating, name, cfLink, subLink] = line.split(';');
-                return [
+            const data = text.split(/\r?\n/).slice(1)
+                .map(line => line.split('\t'))
+                .filter(cells => cells.length > 1 && cells[1].trim() !== '') // a row needs a name
+                .map(([rating, name, cfLink, subLink]) => [
                     escapeHtml(rating),
                     linkHtml(cfLink, name, 'table-link'),
                     linkHtml(subLink, 'Codeforces', 'table-link'),
-                ];
-            });
+                ]);
             setRows(data);
         }).catch(() => undefined);
     }, []);

@@ -59,6 +59,12 @@ describe("neon-create-user", () => {
             .toEqual([{ username: "anonymous", money: 1000 }]);
     });
 
+    it("inserts an anonymous player when the body is null", async () => {
+        const res = await handler(new Request(event.url, { method: "POST", body: "null" }));
+        expect(res.status).toBe(200);
+        expect(await harness.drizzle.select({ username: players.username }).from(players)).toEqual([{ username: "anonymous" }]);
+    });
+
     it("returns the new id and balance with a server-issued signature", async () => {
         await harness.pg.exec("select setval('players_id_seq', 6)");
         const res = await handler(event);

@@ -8,7 +8,7 @@ import RNG from "/src/entities/rng";
 import { analyse } from "/src/shengji/advisor/advisor";
 import { allCards, legalMoves, moveKey, playInfo, toHand } from "/src/shengji/advisor/moves";
 import { buildHand, cardKey, cardsHeld, craft, dealAndSkipKitty, newTable, playRound, seedRandom, tally } from "/src/test/shengji";
-import { legal as oracleLegal, owed as oracleOwed } from "/src/test/oracle";
+import { legal as oracleLegal, owed as oracleOwed, tier } from "/src/test/oracle";
 
 import * as SJComp from "./comparison";
 import { baseGame } from "./game";
@@ -51,6 +51,30 @@ const beatenGroup = (trump: Trump, thrown: string, ...others: string[]): Card[] 
     const group = SJComp.getBeatenGroup(playInfo(cards(thrown), trump), others.map((hand) => toHand(cards(hand))), trump);
     return group && groupCards(group);
 };
+
+/** The groups of cards of one line, worked out simply: for each number of copies, keep taking the longest run. */
+function simpleSplit(play: Card[], trump: Trump): [number, number][] {
+    const groups: [number, number][] = [];
+    const sets = [...tally(play)].map(([key, copies]) => {
+        const held = play.find((card) => cardKey(card) === key);
+        if (!held) {throw new Error(key);}
+        return { copies, tier: tier(held, trump) };
+    });
+    for (const copies of new Set(sets.map((set) => set.copies))) {
+        const tiers = sets.filter((set) => set.copies === copies).map((set) => set.tier);
+        while (tiers.length > 0) {
+            let run: number[] = [];
+            for (const start of tiers) {
+                let end = start + 1;
+                while (copies > 1 && tiers.includes(end)) {end++;}
+                if (end - start > run.length) {run = Array.from({ length: end - start }, (_, i) => start + i);}
+            }
+            for (const taken of run) {tiers.splice(tiers.indexOf(taken), 1);}
+            groups.push([copies, run.length]);
+        }
+    }
+    return groups.sort((a, b) => b[0] - a[0] || b[1] - a[1]);
+}
 
 describe("tractors", () => {
     it.each<[string, Trump, string, boolean]>([
@@ -145,6 +169,8 @@ describe("following", () => {
             for (const reply of replies) {expect(follows(trump, lead, hand, reply)).toBe(true);}
 
             const shape = shapesOf(ilead.groups).map(({ copies, length }): [number, number] => [copies, length]);
+            expect(shape, `lead ${moveKey(lead)}`).toEqual(simpleSplit(lead, trump));
+            expect(tally(ilead.groups.flatMap(groupCards))).toEqual(tally(lead));
             const held = hand.filter((card) => SJComp.isSameLine(card, lead[0], trump));
             const owed = SJComp.getOwed(ihand, ilead, trump).map(({ copies, length }) => [copies, length]);
             expect(owed, `lead ${moveKey(lead)} hand ${moveKey(hand)}`).toEqual(oracleOwed(held, shape, trump));
@@ -452,6 +478,17 @@ describe("the advisor on large hands", () => {
         const hand = cards("S3 S4x2 S5x2 S6 S7 S8 S11 S12x2 S13x2 S14 H2 C2 D2 S2 SJ BJ");
         const moves = legalMoves(hand, cards("S9x2 S10x2"), S2);
         expect(moves).toEqual([cards("S4x2 S5x2"), cards("S12x2 S13x2")]);
+    });
+
+    it.each([
+        ["a trump tractor, with no card of the led suit", "H10x2 H11x2", "C3 C4 C5 C6 C7 C8 C9 C10 C11 C12 D3 D4 D5 D6 D7 D8 D9 D10 D11 D12 D13 S13x2 S14x2", "S13x2 S14x2"],
+        ["a trump triple, with no card of the led suit", "H10x3", "C3 C4 C5 C6 C7 C8 C9 C10 C11 C12 C13 C14 D3 D4 D5 D6 D7 D8 D9 D10 D11 D12 S9x3", "S9x3"],
+        ["a tractor of broken triples, when pairs are owed", "S7x2 S8x2", "S3 S4 S5x2 S6 S7 S8 S9 S10 S11 S12x3 S13x3 S14 S2 H2x2 C2 D2 SJ BJx2", "S12x2 S13x2"],
+    ])("always offers the strongest reply: %s", (_name, lead, hand, winner) => {
+        expect(cards(hand)).toHaveLength(25);
+        const moves = legalMoves(cards(hand), cards(lead), S2).map(moveKey);
+        expect(moves).toContain(moveKey(cards(winner)));
+        expect(new Set(moves).size).toBe(moves.length);
     });
 
     it("finds what is owed when none of the cheapest plays gives it", () => {

@@ -15,7 +15,7 @@ import * as SJComp from "/src/shengji/core/comparison";
 
 import { handToCards } from "/src/shengji/core/convert";
 import { Hand, cardKey } from "/src/shengji/core/entities";
-import { everyGroup, groupCards } from "/src/shengji/core/groups";
+import { everyGroup, findGroups, groupCards, shapesOf } from "/src/shengji/core/groups";
 import { positionOf } from "/src/shengji/core/lines";
 
 import type { Card, Move, Rank, Suit, Trump } from "./types";
@@ -173,7 +173,7 @@ function multisetCombinations(
     return out;
 }
 
-/** Legal answers to `lead`, cheapest first, each validated by the engine's own `isPlayValid`. */
+/** Legal answers to `lead`, the cheapest ones first and then the strongest, each validated by the engine's own `isPlayValid`. */
 function generateFollows(hand: Card[], lead: Move, trump: Trump, maxCandidates: number): Move[] {
     const ihand: SJComp.IHand = SJComp.handToInfo(toHand(hand), trump);
     const ilead: SJComp.IPlay = playInfo(lead, trump);
@@ -193,16 +193,25 @@ function generateFollows(hand: Card[], lead: Move, trump: Trump, maxCandidates: 
     const candidates: Move[] = line.length >= lead.length
         ? complete([], line, followPreference, budget)
         : complete(line, off, discardPreference, budget);
-    const legal = candidates.filter((move) => SJComp.isPlayValid(playInfo(move, trump), ilead, ihand, trump, owed));
-    if (legal.length > 0) {return legal;}
+    const isLegal = (move: Move): boolean => SJComp.isPlayValid(playInfo(move, trump), ilead, ihand, trump, owed);
+    let replies = candidates.filter(isLegal);
 
     // none of the cheapest plays gives what is owed: give that, and fill up with the cheapest cards left
-    const replies = SJComp.giveOwed(ihand, ilead, trump, owed).flatMap((given) => {
-        const rest = toHand(line);
-        for (const card of given) {rest.removeCard(card);}
-        return complete(given, handToCards(rest, trump), followPreference, 1);
+    if (replies.length === 0) {
+        replies = SJComp.giveOwed(ihand, ilead, trump, owed).flatMap((given) => {
+            const rest = toHand(line);
+            for (const card of given) {rest.removeCard(card);}
+            return complete(given, handToCards(rest, trump), followPreference, 1);
+        });
+    }
+
+    // the cheapest plays may all lose: add the strongest play that could win, in the led line or as a ruff
+    const strongest = [line, hand.filter((card) => SJComp.isTrump(card, trump))].flatMap((from) => {
+        const groups = findGroups(SJComp.handToInfo(toHand(from), trump).sets.reverse(), shapesOf(ilead.groups), false);
+        return groups ? [playInfo(groups.flatMap(groupCards), trump).play.cards] : [];
     });
-    return [...new Map(replies.map((move) => [moveKey(move), move])).values()];
+
+    return [...new Map([...replies, ...strongest.filter(isLegal)].map((move) => [moveKey(move), move])).values()];
 }
 
 /** All legal plays from `hand`, either leading (`trick` empty) or answering `trick[0]`. */

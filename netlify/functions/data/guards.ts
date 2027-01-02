@@ -65,6 +65,7 @@ export function toTrump(value: unknown): Trump | null {
 // trims and caps a display name; `null` when there is nothing usable
 export function toUsername(value: unknown): string | null {
     if (typeof value !== "string") {return null;}
-    const name = value.trim().slice(0, MAX_USERNAME_LENGTH);
+    // by code point, so that an emoji is not cut in half
+    const name = Array.from(value.trim()).slice(0, MAX_USERNAME_LENGTH).join("").trim();
     return name.length > 0 ? name : null;
 }

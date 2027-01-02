@@ -27,7 +27,7 @@ export default async function handler(request: Request): Promise<Response> {
         }
 
         // Extract username from request, defaulting to 'anonymous' if not provided or invalid
-        const username = toUsername(body.username) ?? 'anonymous';
+        const username = toUsername(body?.username) ?? 'anonymous';
         
         const result = await db
             .insert(players)

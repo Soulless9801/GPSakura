@@ -41,7 +41,7 @@ export default async function handler(request: Request): Promise<Response> {
             return errorJSON("create-session: Invalid JSON body", 400);
         }
 
-        const action = String(body.action || "").trim();
+        const action = String(body?.action || "").trim();
 
         if (action === "issue") {
             const clientId = newClientId();

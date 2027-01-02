@@ -92,6 +92,12 @@ describe("authentication and validation", () => {
         expect(await call({ action: "money" })).toMatchObject({ status: 400, json: { error: "Missing identity" } });
     });
 
+    it("a body of null is a missing identity", async () => {
+        const res = await handler(post("null"));
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toBe("Missing identity");
+    });
+
     it("requires a client id", async () => {
         const res = await call({ action: "money", identity: { signature: "x" } });
         expect(res).toMatchObject({ status: 400, json: { error: "Missing clientId" } });

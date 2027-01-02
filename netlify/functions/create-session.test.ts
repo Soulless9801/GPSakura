@@ -169,6 +169,11 @@ describe("handler: malformed requests", () => {
         expect(res?.status).toBe(400);
     });
 
+    it("a body of null is rejected like an empty one", async () => {
+        const mod = await load();
+        expect((await mod.default(post("null"))).status).toBe(400);
+    });
+
     it("an unknown action gets a 400 response", async () => {
         const mod = await load();
         const res = await call(mod, { action: "dance", clientId: "alice" });
