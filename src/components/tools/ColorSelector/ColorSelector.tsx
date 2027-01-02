@@ -1,168 +1,88 @@
-import { useEffect, useMemo, useState, useCallback, useRef } from "react";
+import { useEffect, useState, type CSSProperties, type PointerEvent } from "react";
 import { hexToRGB, rgbToHex, normalizeHex, hsvToRGB, hexToHsv, type HSV, type RGB } from "/src/utils/colors";
-import type { CSSProperties } from "react";
 
 import "./ColorSelector.css";
 
 import Modal from "/src/components/tools/Modal/Modal";
 import Form from "/src/components/tools/Form/Form";
 
-function clamp(value: number): number {
-	return Math.min(1, Math.max(0, value));
+const DEFAULT_COLOR = "#3b82f6";
+
+interface ColorInputProps {
+	value: string;
+	onChange: (value: string) => void;
 }
 
-type ColorChange = (value: string, committed?: boolean) => void;
-
-interface HSVInputProps {
-    value: string;
-    onChange?: ColorChange;
-    disabled?: boolean;
+/** Calls `onDrag` with the pointer's place in the element, from 0 to 1, while it is pressed. */
+function dragHandlers(onDrag: (x: number, y: number) => void) {
+	const report = (event: PointerEvent<HTMLDivElement>): void => {
+		const element = event.currentTarget;
+		if (!element.hasPointerCapture(event.pointerId)) {return;}
+		const box = element.getBoundingClientRect();
+		const clamp = (value: number) => Math.min(1, Math.max(0, value));
+		onDrag(clamp((event.clientX - box.left) / box.width), clamp((event.clientY - box.top) / box.height));
+	};
+	return {
+		onPointerDown: (event: PointerEvent<HTMLDivElement>): void => {
+			event.currentTarget.setPointerCapture(event.pointerId);
+			report(event);
+		},
+		onPointerMove: report,
+		onPointerUp: report,
+	};
 }
 
-function HSVInput({ value, onChange, disabled = false }: HSVInputProps) {
+function HSVInput({ value, onChange }: ColorInputProps) {
 
-	const [hsv, setHSV] = useState<HSV>(() => hexToHsv(value));
-
-	const pickerRef = useRef<HTMLDivElement>(null);
-	const hueRef = useRef<HTMLDivElement>(null);
-	const pickerDragRef = useRef(false);
-	const hueDragRef = useRef(false);
-
-	const applyHSV = useCallback((nextHSV: HSV): void => {
-		if (disabled) {return;}
-		const [nextH, nextS, nextV] = nextHSV;
-		const normalized: HSV = [
-			Math.min(359.999, Math.max(0, nextH)),
-			clamp(nextS),
-			clamp(nextV),
-		];
-		setHSV(normalized);
-		const nextHex = rgbToHex(hsvToRGB(normalized[0], normalized[1], normalized[2]));
-		onChange?.(nextHex);
-	}, [disabled, onChange]);
-
-	const updateFromPickerEvent = useCallback((event: React.PointerEvent<HTMLDivElement>): void => {
-		if (!pickerRef.current) {return;}
-		const rect = pickerRef.current.getBoundingClientRect();
-		const x = clamp((event.clientX - rect.left) / rect.width);
-		const y = clamp((event.clientY - rect.top) / rect.height);
-		applyHSV([hsv[0], x, 1 - y]);
-	}, [applyHSV, hsv]);
-
-	const updateFromHueEvent = useCallback((event: React.PointerEvent<HTMLDivElement>): void => {
-		if (!hueRef.current) {return;}
-		const rect = hueRef.current.getBoundingClientRect();
-		const x = clamp((event.clientX - rect.left) / rect.width);
-		applyHSV([x * 359.999, hsv[1], hsv[2]]);
-	}, [applyHSV, hsv]);
-
-	const hueColor = rgbToHex(hsvToRGB(hsv[0], 1, 1));
-	const pickerHandleStyle = {
-		left: `${String(hsv[1] * 100)}%`,
-		top: `${String((1 - hsv[2]) * 100)}%`,
-	};
-
-	const hueHandleStyle = {
-		left: `${String((hsv[0] / 360) * 100)}%`,
-	};
+	// Kept apart from `value`, because a hex color forgets the hue of black, white and gray.
+	const [hsv, setHSV] = useState(() => hexToHsv(value));
+	const [hue, saturation, brightness] = hsv;
+	const toHex = (color: HSV): string => rgbToHex(hsvToRGB(...color));
 
 	useEffect(() => {
-		const next = hexToHsv(value);
-		if (pickerDragRef.current || hueDragRef.current) {return;}
-		setHSV(next);
+		setHSV(current => toHex(current) === value ? current : hexToHsv(value));
 	}, [value]);
+
+	const change = (next: HSV): void => {
+		setHSV(next);
+		onChange(toHex(next));
+	};
 
 	return (
 		<div className="colorSelectorMenuControls">
-			{/*<span className="colorSelectorMenuEyebrow">Picker</span>*/}
 			<div
 				className="colorSelectorPickerSurface"
-				ref={pickerRef}
-				style={{ backgroundColor: hueColor }}
-				onPointerDown={(event) => {
-					if (disabled) {return;}
-					pickerDragRef.current = true;
-					event.currentTarget.setPointerCapture(event.pointerId);
-					updateFromPickerEvent(event);
-				}}
-				onPointerMove={(event) => {
-					if (!pickerDragRef.current || disabled) {return;}
-					updateFromPickerEvent(event);
-				}}
-				onPointerUp={(event) => {
-					pickerDragRef.current = false;
-					event.currentTarget.releasePointerCapture(event.pointerId);
-					// compute final hsv from the pointer position and commit
-					if (!pickerRef.current) {return;}
-					const rect = pickerRef.current.getBoundingClientRect();
-					const x = clamp((event.clientX - rect.left) / rect.width);
-					const y = clamp((event.clientY - rect.top) / rect.height);
-					const final: HSV = [hsv[0], x, 1 - y];
-					const finalHex = rgbToHex(hsvToRGB(final[0], final[1], final[2]));
-					setHSV(final);
-					onChange?.(finalHex, true);
-				}}
-				onPointerCancel={() => {
-					pickerDragRef.current = false;
-				}}
+				style={{ backgroundColor: toHex([hue, 1, 1]) }}
+				{...dragHandlers((x, y) => { change([hue, x, 1 - y]); })}
 			>
 				<div className="colorSelectorPickerWhite" />
 				<div className="colorSelectorPickerBlack" />
-				<div className="colorSelectorPickerHandle" style={pickerHandleStyle} />
+				<div
+					className="colorSelectorPickerHandle"
+					style={{ left: `${String(saturation * 100)}%`, top: `${String((1 - brightness) * 100)}%` }}
+				/>
 			</div>
-
 			<div
 				className="colorSelectorHueSlider"
-				ref={hueRef}
-				onPointerDown={(event) => {
-					if (disabled) {return;}
-					hueDragRef.current = true;
-					event.currentTarget.setPointerCapture(event.pointerId);
-					updateFromHueEvent(event);
-				}}
-				onPointerMove={(event) => {
-					if (!hueDragRef.current || disabled) {return;}
-					updateFromHueEvent(event);
-				}}
-				onPointerUp={(event) => {
-					hueDragRef.current = false;
-					event.currentTarget.releasePointerCapture(event.pointerId);
-					if (!hueRef.current) {return;}
-					const rect = hueRef.current.getBoundingClientRect();
-					const x = clamp((event.clientX - rect.left) / rect.width);
-					const final: HSV = [x * 359.999, hsv[1], hsv[2]];
-					const finalHex = rgbToHex(hsvToRGB(final[0], final[1], final[2]));
-					setHSV(final);
-					onChange?.(finalHex, true);
-				}}
-				onPointerCancel={() => {
-					hueDragRef.current = false;
-				}}
+				{...dragHandlers(x => { change([x * 359.999, saturation, brightness]); })}
 			>
-				<div className="colorSelectorHueHandle" style={hueHandleStyle} />
+				<div className="colorSelectorHueHandle" style={{ left: `${String(hue / 360 * 100)}%` }} />
 			</div>
 		</div>
 	);
 }
 
-interface HexInputProps {
-	value: string;
-	onSubmit?: (value: string) => void;
-	disabled?: boolean;
-}
+function HexInput({ value, onChange }: ColorInputProps) {
 
-function HexInput({ value, onSubmit, disabled = false }: HexInputProps) {
-
-	const [draftHex, setDraftHex] = useState(value);
+	const [draft, setDraft] = useState(value);
 
 	useEffect(() => {
-		setDraftHex(value);
+		setDraft(value);
 	}, [value]);
 
-	const handleSubmit = () => {
-		const normalized = normalizeHex(draftHex);
-		if (!normalized || disabled) {return;}
-		onSubmit?.(normalized);
+	const submit = () => {
+		const hex = normalizeHex(draft);
+		if (hex) {onChange(hex);}
 	};
 
 	return (
@@ -171,14 +91,13 @@ function HexInput({ value, onSubmit, disabled = false }: HexInputProps) {
 				<div className="colorSelectorHexFieldRow">
 					<input
 						type="text"
-						value={draftHex}
-						onChange={(event) => { setDraftHex(event.target.value); }}
-						onKeyDown={(event) => {
-							if (event.key === "Enter") {handleSubmit();}
+						value={draft}
+						onChange={event => { setDraft(event.target.value); }}
+						onKeyDown={event => {
+							if (event.key === "Enter") {submit();}
 						}}
-						onBlur={handleSubmit}
-						placeholder="#3b82f6"
-						disabled={disabled}
+						onBlur={submit}
+						placeholder={DEFAULT_COLOR}
 					/>
 				</div>
 			</label>
@@ -187,50 +106,29 @@ function HexInput({ value, onSubmit, disabled = false }: HexInputProps) {
 }
 
 interface RGBInputProps {
-	value: string | RGB;
-	onSubmit?: (value: string) => void;
-	onChange?: (index: number, value: number) => void;
-	getFieldStyle?: (index: number) => CSSProperties;
-	disabled?: boolean;
+	value: RGB;
+	onChange: (value: RGB) => void;
+	getFieldStyle?: (channel: number) => CSSProperties;
 }
 
-export function RGBInput({ value, onSubmit, onChange, getFieldStyle, disabled = false }: RGBInputProps) {
-	const [rgb, setRGB] = useState<RGB>(() => Array.isArray(value) ? [value[0], value[1], value[2]] : hexToRGB(value) ?? [0, 0, 0]);
-
-	useEffect(() => {
-		const next = Array.isArray(value) ? [value[0], value[1], value[2]] as RGB : hexToRGB(value);
-		if (next) {setRGB(next);}
-	}, [value]);
-
-	const channels = [
-		{ label: "R", index: 0 },
-		{ label: "G", index: 1 },
-		{ label: "B", index: 2 },
-	];
-
-	const updateChannel = (index: number, rawValue: number): void => {
-		const nextRGB: RGB = [rgb[0], rgb[1], rgb[2]];
-		nextRGB[index] = Math.min(255, Math.max(0, rawValue));
-		setRGB(nextRGB);
-		onSubmit?.(rgbToHex(nextRGB));
-		onChange?.(index, nextRGB[index]);
-	};
-
+export function RGBInput({ value, onChange, getFieldStyle }: RGBInputProps) {
 	return (
 		<div className="colorSelectorMenuSection colorSelectorMenuSectionCompact">
 			<div className="colorSelectorRGBField">
 				<div className="colorSelectorRGBFieldRow">
-					{channels.map(({ label, index }) => (
-						<label className="colorSelectorRGBChannel" key={index}>
+					{["R", "G", "B"].map((label, channel) => (
+						<label className="colorSelectorRGBChannel" key={label}>
 							<span>{label}</span>
-								<Form
-								init={rgb[index]}
+							<Form
+								init={value[channel]}
 								min={0}
 								max={255}
-								step={1}
-										onChange={(val) => { updateChannel(index, val); }}
-										style={getFieldStyle?.(index)}
-								disabled={disabled}
+								onChange={next => {
+									const color: RGB = [...value];
+									color[channel] = next;
+									onChange(color);
+								}}
+								style={getFieldStyle?.(channel)}
 								notifyOnInitChange={false}
 							/>
 						</label>
@@ -241,13 +139,7 @@ export function RGBInput({ value, onSubmit, onChange, getFieldStyle, disabled = 
 	);
 }
 
-interface ColorMenuProps {
-	value: string;
-	onSelect: ColorChange;
-	disabled?: boolean;
-}
-
-function ColorMenu({ value, onSelect, disabled = false }: ColorMenuProps) {
+function ColorMenu({ value, onChange }: ColorInputProps) {
 	return (
 		<div className="colorSelectorMenu">
 			<div className="colorSelectorMenuSection">
@@ -258,81 +150,39 @@ function ColorMenu({ value, onSelect, disabled = false }: ColorMenuProps) {
 					</div>
 					<div className="colorSelectorMenuHeroSwatch" style={{ backgroundColor: value }} />
 				</div>
-				
-				<HSVInput value={value} onChange={onSelect} disabled={disabled} />
-				
-				<HexInput value={value} onSubmit={onSelect} disabled={disabled} />
 
-				<RGBInput value={value} onSubmit={onSelect} disabled={disabled} />
+				<HSVInput value={value} onChange={onChange} />
 
+				<HexInput value={value} onChange={onChange} />
+
+				<RGBInput value={hexToRGB(value) ?? [0, 0, 0]} onChange={rgb => { onChange(rgbToHex(rgb)); }} />
 			</div>
 		</div>
 	);
 }
 
-interface ColorSelectorProps {
-	value?: string;
-	defaultValue?: string;
-	onChange?: (value: string) => void;
-	disabled?: boolean;
-	label?: string;
+interface ColorSelectorProps extends ColorInputProps {
+	label: string;
 }
 
-export default function ColorSelector({
-	value,
-	defaultValue = "#3b82f6",
-	onChange,
-	disabled = false,
-	label = "Color",
-}: ColorSelectorProps) {
-
-	const initialHex = useMemo(() => {
-		const incoming = value ?? defaultValue;
-		const normalized = normalizeHex(incoming);
-		return normalized ?? "#3b82f6";
-	}, [value, defaultValue]);
-
-	const [hexState, setHexState] = useState(initialHex);
-
-	useEffect(() => {
-		if (value === undefined) {return;}
-		const parsed = hexToRGB(value);
-		if (parsed) {
-			const normalized = normalizeHex(value);
-			if (normalized) {setHexState(normalized);}
-		}
-	}, [value]);
-
-	const hex_color = useMemo(() => hexState, [hexState]); 
-
-	const emitImmediate = (nextHex: string): void => {
-		onChange?.(nextHex);
-	};
-
-	const commitUpdateHex = (nextHex: string): void => {
-		setHexState(nextHex);
-		emitImmediate(nextHex);
-	};
-
-	const handleMenuSelect = (nextHex: string): void => {
-		commitUpdateHex(nextHex);
-	};
+export default function ColorSelector({ value, onChange, label }: ColorSelectorProps) {
+	const hex = normalizeHex(value) ?? DEFAULT_COLOR;
 
 	return (
-		<div className={`ui-panel ui-stack colorSelector${disabled ? " disabled" : ""}`}>
+		<div className="ui-panel ui-stack colorSelector">
 			<div className="colorSelectorHeader">
 				<span className="colorSelectorLabel">{label}</span>
-				<span className="colorSelectorHex">{hex_color.toUpperCase()}</span>
+				<span className="colorSelectorHex">{hex.toUpperCase()}</span>
 			</div>
 
 			<div className="colorSelectorPickerRow">
 				<Modal
 					title="Color Menu"
-					description={<ColorMenu value={hex_color} onSelect={handleMenuSelect} disabled={disabled} />}
+					description={<ColorMenu value={hex} onChange={onChange} />}
 					buttonText="Menu"
 					buttonClassName="colorSelectorPaletteButton"
 				/>
-				<div className="colorSelectorPreview" style={{ backgroundColor: hex_color }} />
+				<div className="colorSelectorPreview" style={{ backgroundColor: hex }} />
 			</div>
 		</div>
 	);

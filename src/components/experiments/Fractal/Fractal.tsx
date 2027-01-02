@@ -1,522 +1,188 @@
-import { observeElementSize } from "/src/utils/resize";
-import { useRef, useEffect, useCallback, memo, type CSSProperties } from "react";
-import { rgbToCss, readColor, type RGB } from "/src/utils/colors";
-import { debounce } from "/src/utils/debounce";
+import { useCallback } from "react";
+import { animate, useCanvas } from "/src/services/canvas";
 
 export type FractalType = "koch" | "sierpinski" | "fern" | "dragon" | "pythagoras";
 
 interface FractalProps {
 	type: FractalType;
-	width?: number | string;
-	height?: number | string;
 	depth: number;
 	speed: number;
 	angle: number;
-	lineWidth?: number;
-
-	className?: string;
-	style?: CSSProperties;
 }
 
-interface Point { x: number; y: number; }
-interface Square extends Point { size: number; angle: number; d: number; }
-interface CanvasState { ctx: CanvasRenderingContext2D; width: number; height: number; }
+type Context = CanvasRenderingContext2D;
+type Point = [x: number, y: number];
 
-export default memo(function Fractal({
-	type,
-	width,
-	height,
-	depth,
-	speed,
-	angle,
-	lineWidth = 1,
-	className = "",
-	style = {},
-}: FractalProps) {
+/** The corners of a triangle in the middle of the canvas: left, right and top. */
+function triangle(width: number, height: number): [Point, Point, Point] {
+	const size = Math.min(width, height) * 0.8;
+	const cx = width / 2;
+	const cy = height / 2 + size / 12;
+	const base = cy + (Math.sqrt(3) / 6) * size;
+	return [[cx - size / 2, base], [cx + size / 2, base], [cx, cy - (Math.sqrt(3) / 3) * size]];
+}
 
-	// Wrapper
+/** Maps the points to the canvas: centered, and filling 90% of it. */
+function fit(points: Point[], width: number, height: number): (point: Point) => Point {
+	let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+	for (const [x, y] of points) {
+		minX = Math.min(minX, x);
+		maxX = Math.max(maxX, x);
+		minY = Math.min(minY, y);
+		maxY = Math.max(maxY, y);
+	}
+	const scale = 0.9 * Math.min(width / (maxX - minX), height / (maxY - minY));
+	return ([x, y]) => [
+		width / 2 + (x - (minX + maxX) / 2) * scale,
+		height / 2 + (y - (minY + maxY) / 2) * scale,
+	];
+}
 
-	const wrapperRef = useRef<HTMLDivElement>(null);
+/** Keeps adding the next points, `speed` of them per frame. */
+function scatter(ctx: Context, speed: number, next: () => Point): () => void {
+	return animate(() => {
+		ctx.beginPath();
+		for (let i = 0; i < speed; i++) {ctx.rect(...next(), 1, 1);}
+		ctx.fill();
+	});
+}
 
-	// Canvas
+function drawKoch(ctx: Context, width: number, height: number, depth: number): void {
+	const edge = ([ax, ay]: Point, [bx, by]: Point, iter: number): void => {
+		if (iter === 0) {
+			ctx.moveTo(ax, ay);
+			ctx.lineTo(bx, by);
+			return;
+		}
+		const dx = (bx - ax) / 3;
+		const dy = (by - ay) / 3;
+		const angle = Math.atan2(dy, dx) - Math.PI / 3;
+		const length = Math.hypot(dx, dy);
+		const start: Point = [ax + dx, ay + dy];
+		const tip: Point = [start[0] + Math.cos(angle) * length, start[1] + Math.sin(angle) * length];
+		const end: Point = [ax + 2 * dx, ay + 2 * dy];
 
-	const canvasRef = useRef<HTMLCanvasElement>(null);
-
-	const resizeCanvas = useCallback(() => {
-		const canvas = canvasRef.current;
-		const wrapper = wrapperRef.current;
-		if (!canvas || !wrapper) {return;}
-		if (width) {wrapper.style.width = typeof width === "number" ? `${String(width)}px` : width;}
-		if (height) {wrapper.style.height = typeof height === "number" ? `${String(height)}px` : height;}
-
-		const dpr = window.devicePixelRatio || 1;
-		const cssW = canvas.clientWidth || wrapper.clientWidth;
-		const cssH = canvas.clientHeight || wrapper.clientHeight;
-		canvas.width = Math.floor(cssW * dpr);
-        canvas.height = Math.floor(cssH * dpr);
-		const ctx = canvas.getContext("2d");
-		ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
-	}, [width, height]);
-
-	useEffect(() => {
-		resizeCanvas();
-	}, []);
-
-	// Render Refs
-
-	const rafRef = useRef<number | null>(null);
-
-	// Color Refs
-
-
-	const currentColorRef = useRef<RGB>([0, 0, 0]);
-
-    useEffect(() => {
-        const rgb = readColor();
-        currentColorRef.current = rgb[0];
-    }, []);
-
-	const getCTX = (): CanvasState | null => {
-        const canvas = canvasRef.current;
-        if (!canvas) {return null;}
-
-		const ctx = canvas.getContext("2d");
-		if (!ctx) {return null;}
-
-        const W = ctx.canvas.clientWidth;
-        const H = ctx.canvas.clientHeight;
-
-		return { ctx, width: W, height: H };
-    }
-
-	const fillFractal = useCallback(() => {
-		
-		const canvasState = getCTX();
-		if (!canvasState) {return;}
-		const { ctx, width: W, height: H } = canvasState;
-
-		ctx.globalCompositeOperation = "source-in";
-
-		ctx.fillStyle = rgbToCss(currentColorRef.current);
-		ctx.fillRect(0, 0, W, H);
-
-		ctx.globalCompositeOperation = "source-over";
-	}, []);
-
-	const setupFractal = (): CanvasState => {
-		const canvasState = getCTX();
-		if (!canvasState) {throw new Error("Fractal canvas is unavailable");}
-		const { ctx, width: W, height: H } = canvasState;
-
-		ctx.clearRect(0, 0, W, H);
-
-		ctx.fillStyle = rgbToCss(currentColorRef.current);
-
-		return canvasState;
+		edge([ax, ay], start, iter - 1);
+		edge(start, tip, iter - 1);
+		edge(tip, end, iter - 1);
+		edge(end, [bx, by], iter - 1);
 	};
 
-	// Koch Snowflake
-	const drawKoch = useCallback(() => {
+	const [left, right, top] = triangle(width, height);
+	ctx.beginPath();
+	edge(left, right, depth);
+	edge(right, top, depth);
+	edge(top, left, depth);
+	ctx.stroke();
+}
 
-		const { ctx, width: W, height: H } = setupFractal();
+function drawSierpinski(ctx: Context, width: number, height: number, speed: number): () => void {
+	const corners = triangle(width, height);
+	let [x, y] = corners[0];
+	return scatter(ctx, speed, () => {
+		const [cx, cy] = corners[Math.floor(Math.random() * 3)];
+		x = (x + cx) / 2;
+		y = (y + cy) / 2;
+		return [x, y];
+	});
+}
 
-		const size = Math.min(W, H) * 0.8;
-		const cx = W / 2;
-		const cy = H / 2 + size / 12;
+function drawFern(ctx: Context, width: number, height: number, speed: number): () => void {
+	const size = Math.min(width, height) * 0.8;
+	const left = -2.1820, right = 2.6558, top = 9.9983;
+	let x = 0, y = 0;
 
-		const p0 = { x: cx - size / 2, y: cy + (Math.sqrt(3) / 6) * size };
-		const p1 = { x: cx + size / 2, y: cy + (Math.sqrt(3) / 6) * size };
-		const p2 = { x: cx, y: cy - (Math.sqrt(3) / 3) * size };
-
-		const segment = (a: Point, b: Point, iter: number): void => {
-
-			if (iter === 0) {
-				ctx.moveTo(a.x, a.y);
-				ctx.lineTo(b.x, b.y);
-				return;
-			}
-
-			const dx = (b.x - a.x) / 3;
-			const dy = (b.y - a.y) / 3;
-			const pA = { x: a.x + dx, y: a.y + dy };
-			const pB = { x: a.x + 2 * dx, y: a.y + 2 * dy };
-			const angle = Math.atan2(dy, dx) - Math.PI / 3;
-			const len = Math.hypot(dx, dy);
-			const pC = { x: pA.x + Math.cos(angle) * len, y: pA.y + Math.sin(angle) * len };
-
-			segment(a, pA, iter - 1);
-			segment(pA, pC, iter - 1);
-			segment(pC, pB, iter - 1);
-			segment(pB, b, iter - 1);
-		};
-
-		ctx.lineWidth = lineWidth;
-
-		ctx.beginPath();
-
-		segment(p0, p1, depth);
-		segment(p1, p2, depth);
-		segment(p2, p0, depth);
-
-		ctx.stroke();
-
-		fillFractal();
-
-	}, [depth, lineWidth]);
-
-	// Sierpinski Triangle
-	const drawSierpinski = useCallback(() => {
-
-			const { ctx, width: W, height: H } = setupFractal();
-
-		const size = Math.min(W, H) * 0.8;
-		const cx = W / 2;
-		const cy = H / 2 + size / 12;
-
-		const A = { x: cx - size / 2, y: cy + (Math.sqrt(3) / 6) * size };
-		const B = { x: cx + size / 2, y: cy + (Math.sqrt(3) / 6) * size };
-		const C = { x: cx, y: cy - (Math.sqrt(3) / 3) * size };
-
-		const p = { x: (A.x + B.x + C.x) / 3, y: (A.y + B.y + C.y) / 3 };
-
-		const pointsPerFrame = speed;
-		const pointSize = lineWidth;
-
-		const step = () => {
-
-			ctx.beginPath();
-
-			for (let i = 0; i < pointsPerFrame; i++) {
-				const r = Math.random();
-				const target = r < 1 / 3 ? A : r < 2 / 3 ? B : C;
-				p.x = (p.x + target.x) / 2;
-				p.y = (p.y + target.y) / 2;
-				ctx.rect(p.x, p.y, pointSize, pointSize);
-			}
-
-			ctx.fill();
-
-			rafRef.current = requestAnimationFrame(step);
-
-		};
-
-		rafRef.current = requestAnimationFrame(step);
-
-	}, [speed, lineWidth])
-
-	// Barnsley Fern
-	const drawFern = useCallback(() => {
-
-			const { ctx, width: W, height: H } = setupFractal();
-
-		const size = Math.min(W, H) * 0.8;
-
-		const world = { minX: -2.1820, maxX: 2.6558, minY: 0, maxY: 9.9983 };
-
-		const worldWidth = world.maxX - world.minX;
-		const worldHeight = world.maxY - world.minY;
-
-		const scaleX = size / worldWidth;
-		const scaleY = size / worldHeight;
-
-		// Compute offsets to center
-		const offsetX = (W - worldWidth * scaleX) / 2;
-		const offsetY = (H - worldHeight * scaleY) / 2;
-
-		// Mapping functions
-		const sx = (x: number): number => (x - world.minX) * scaleX + offsetX;
-		const sy = (y: number): number => H - ((y - world.minY) * scaleY + offsetY);
-
-		let x = 0, y = 0;
-
-		const pointsPerFrame = speed;
-		const pointSize = lineWidth;
-
-		const step = () => {
-
-			ctx.beginPath();
-
-			for (let i = 0; i < pointsPerFrame; i++) {
-				const r = Math.random() * 100;
-				let xNew, yNew;
-				if (r < 1) {
-					xNew = 0; yNew = 0.16 * y;
-				} else if (r < 86) {
-					xNew = 0.85 * x + 0.04 * y; yNew = -0.04 * x + 0.85 * y + 1.6;
-				} else if (r < 93) {
-					xNew = 0.2 * x - 0.26 * y; yNew = 0.23 * x + 0.22 * y + 1.6;
-				} else {
-					xNew = -0.15 * x + 0.28 * y; yNew = 0.26 * x + 0.24 * y + 0.44;
-				}
-				x = xNew; y = yNew;
-				ctx.rect(sx(x), sy(y), pointSize, pointSize);
-			}
-
-			ctx.fill();
-
-			rafRef.current = requestAnimationFrame(step);
-
-		};
-
-		rafRef.current = requestAnimationFrame(step);
-
-	}, [speed, lineWidth]);
-
-	// Dragon Curve
-	const drawDragon = useCallback(() => {
-
-		const { ctx, width: W, height: H } = setupFractal();
-
-    	const steps = 1 << depth; 
-
-		const dirs: Array<[number, number]> = [
-			[1, 0],   // 0: right
-			[0, 1],   // 1: down
-			[-1, 0],  // 2: left
-			[0, -1],  // 3: up
+	return scatter(ctx, speed, () => {
+		const r = Math.random() * 100;
+		if (r < 1) {
+			[x, y] = [0, 0.16 * y];
+		} else if (r < 86) {
+			[x, y] = [0.85 * x + 0.04 * y, -0.04 * x + 0.85 * y + 1.6];
+		} else if (r < 93) {
+			[x, y] = [0.2 * x - 0.26 * y, 0.23 * x + 0.22 * y + 1.6];
+		} else {
+			[x, y] = [-0.15 * x + 0.28 * y, 0.26 * x + 0.24 * y + 0.44];
+		}
+		return [
+			width / 2 + ((x - left) / (right - left) - 0.5) * size,
+			height / 2 - (y / top - 0.5) * size,
 		];
+	});
+}
 
-		let x = 0, y = 0;
-		let dir = 0;
+function drawDragon(ctx: Context, width: number, height: number, depth: number): void {
+	const directions: Point[] = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+	let x = 0, y = 0;
+	let direction = 0;
+	const points: Point[] = [[x, y]];
 
-		const points: Array<[number, number]> = [];
+	for (let i = 0; i < 1 << depth; i++) {
+		const turn = ((i & -i) << 1) & (i + 1) ? -1 : 1;
+		direction = (direction + turn + 4) % 4;
+		x += directions[direction][0];
+		y += directions[direction][1];
 		points.push([x, y]);
+	}
 
-		for (let i = 0; i < steps; i++) {
-			const turn = ((i & -i) << 1) & (i + 1) ? -1 : 1;
+	const placed = points.map(fit(points, width, height));
+	ctx.beginPath();
+	for (let i = 1; i < placed.length; i++) {
+		ctx.moveTo(...placed[i - 1]);
+		ctx.lineTo(...placed[i]);
+	}
+	ctx.stroke();
+}
 
-			dir = (dir + turn + 4) % 4;
+interface Square { x: number; y: number; size: number; angle: number; }
 
-			x += dirs[dir][0];
-			y += dirs[dir][1];
-			points.push([x, y]);
-		}
+function corners({ x, y, size, angle }: Square): Point[] {
+	const dx = size * Math.cos(angle);
+	const dy = size * Math.sin(angle);
+	return [[x, y], [x + dx, y + dy], [x + dx - dy, y + dy + dx], [x - dy, y + dx]];
+}
 
-		let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+function drawPythagoras(ctx: Context, width: number, height: number, depth: number, degrees: number): void {
+	const rightTurn = degrees / 360 * Math.PI;
+	const leftTurn = Math.PI / 2 - rightTurn;
 
-		for (const [px, py] of points) {
-			if (px < minX) {minX = px;}
-			if (px > maxX) {maxX = px;}
-			if (py < minY) {minY = py;}
-			if (py > maxY) {maxY = py;}
-		}
+	/** The two smaller squares on top of a square. */
+	const branches = (square: Square): Square[] => {
+		const [, , [rightX, rightY], [leftX, leftY]] = corners(square);
+		const angle = square.angle - rightTurn;
+		const size = square.size * Math.cos(rightTurn);
+		return [
+			{ x: leftX, y: leftY, size: square.size * Math.cos(leftTurn), angle: square.angle + leftTurn },
+			{ x: rightX - size * Math.cos(angle), y: rightY - size * Math.sin(angle), size, angle },
+		];
+	};
 
-		const fractalWidth = maxX - minX;
-		const fractalHeight = maxY - minY;
+	let level: Square[] = [{ x: 0, y: 0, size: 1, angle: Math.PI }];
+	const squares = [...level];
+	for (let i = 0; i < depth; i++) {
+		level = level.flatMap(branches);
+		squares.push(...level);
+	}
 
-		const scale = 0.9 * Math.min(W / fractalWidth, H / fractalHeight);
-
-		const offsetX = (W - fractalWidth * scale) / 2 - minX * scale;
-		const offsetY = (H - fractalHeight * scale) / 2 - minY * scale;
-
-		ctx.lineWidth = lineWidth;
-
+	const place = fit(squares.flatMap(corners), width, height);
+	for (const square of squares) {
 		ctx.beginPath();
+		for (const corner of corners(square)) {ctx.lineTo(...place(corner));}
+		ctx.closePath();
+		ctx.fill();
+	}
+}
 
-		for (let i = 0; i < points.length - 1; i++) {
-
-			const [x1, y1] = points[i];
-			const [x2, y2] = points[i + 1];
-
-			ctx.moveTo(x1 * scale + offsetX, y1 * scale + offsetY);
-			ctx.lineTo(x2 * scale + offsetX, y2 * scale + offsetY);
-
+export default function Fractal({ type, depth, speed, angle }: FractalProps) {
+	const draw = useCallback((ctx: Context, width: number, height: number) => {
+		switch (type) {
+			case "sierpinski": return drawSierpinski(ctx, width, height, speed);
+			case "fern": return drawFern(ctx, width, height, speed);
+			case "koch": drawKoch(ctx, width, height, depth); break;
+			case "dragon": drawDragon(ctx, width, height, depth); break;
+			case "pythagoras": drawPythagoras(ctx, width, height, depth, angle); break;
 		}
+		return undefined;
+	}, [type, depth, speed, angle]);
 
-		ctx.stroke();
-
-		fillFractal();
-
-	}, [depth, lineWidth]);
-
-	const drawPythagoras = useCallback(() => {
-
-		const { ctx, width: W, height: H } = setupFractal();
-
-		const fractalAngle = angle / 180 * Math.PI;
-
-		const leftAngleOffset = Math.PI / 2 - fractalAngle / 2;
-		const rightAngleOffset = fractalAngle / 2;
-
-		const squares: Square[] = [];
-
-		const queue: Square[] = [];
-		queue.push({ x: 0, y: 0, size: 1, angle: Math.PI, d: 0 });
-
-		while (queue.length > 0) {
-			const sq = queue.shift();
-			if (!sq) {break;}
-			squares.push(sq);
-
-			if (sq.d >= depth) {continue;}
-
-			const { x, y, size, angle, d } = sq;
-
-			const x0 = x;
-			const y0 = y;
-
-			const x1 = x0 + size * Math.cos(angle);
-			const y1 = y0 + size * Math.sin(angle);
-
-			const x2 = x1 - size * Math.sin(angle);
-			const y2 = y1 + size * Math.cos(angle);
-
-			const x3 = x0 - size * Math.sin(angle);
-			const y3 = y0 + size * Math.cos(angle);
-
-			const leftAngle = angle + leftAngleOffset;
-			const rightAngle = angle - rightAngleOffset;
-
-			const leftChildSize = size * Math.cos(leftAngleOffset);
-			const rightChildSize = size * Math.cos(rightAngleOffset);
-
-			const leftX = x3;
-			const leftY = y3;
-
-			const rightX = x2 - rightChildSize * Math.cos(rightAngle);
-			const rightY = y2 - rightChildSize * Math.sin(rightAngle);
-
-			queue.push({
-				x: leftX,
-				y: leftY,
-				size: leftChildSize,
-				angle: leftAngle,
-				d: d + 1
-			});
-
-			queue.push({
-				x: rightX,
-				y: rightY,
-				size: rightChildSize,
-				angle: rightAngle,
-				d: d + 1
-			});
-
-		}
-
-		let minX = Infinity, maxX = -Infinity;
-		let minY = Infinity, maxY = -Infinity;
-
-		for (const sq of squares) {
-			const { x, y, size, angle } = sq;
-
-			const pts = [
-				[x, y],
-				[x + size * Math.cos(angle), y + size * Math.sin(angle)],
-				[
-					x + size * (Math.cos(angle) - Math.sin(angle)),
-					y + size * (Math.sin(angle) + Math.cos(angle))
-				],
-				[x - size * Math.sin(angle), y + size * Math.cos(angle)]
-			];
-
-			for (const [px, py] of pts) {
-				if (px < minX) {minX = px;}
-				if (px > maxX) {maxX = px;}
-				if (py < minY) {minY = py;}
-				if (py > maxY) {maxY = py;}
-			}
-		}
-
-		const fw = maxX - minX;
-		const fh = maxY - minY;
-
-		const scale = 0.9 * Math.min(W / fw, H / fh);
-
-		const offsetX = (W - fw * scale) / 2 - minX * scale;
-		const offsetY = (H - fh * scale) / 2 - minY * scale;
-
-		const drawSquare = (sq: Square): void => {
-			const { x, y, size, angle } = sq;
-
-			const x0 = x, y0 = y;
-			const x1 = x0 + size * Math.cos(angle);
-			const y1 = y0 + size * Math.sin(angle);
-			const x2 = x1 - size * Math.sin(angle);
-			const y2 = y1 + size * Math.cos(angle);
-			const x3 = x0 - size * Math.sin(angle);
-			const y3 = y0 + size * Math.cos(angle);
-
-			ctx.beginPath();
-			ctx.moveTo(x0 * scale + offsetX, y0 * scale + offsetY);
-			ctx.lineTo(x1 * scale + offsetX, y1 * scale + offsetY);
-			ctx.lineTo(x2 * scale + offsetX, y2 * scale + offsetY);
-			ctx.lineTo(x3 * scale + offsetX, y3 * scale + offsetY);
-			ctx.closePath();
-			ctx.fill();
-		};
-
-		for (const sq of squares) {drawSquare(sq);}
-
-		fillFractal();
-
-	}, [angle, depth, lineWidth])
-
-
-	useEffect(() => {
-		const cut = () => {
-
-			if (rafRef.current) {cancelAnimationFrame(rafRef.current);}
-
-			switch (type) {
-				case "koch": {
-					drawKoch();
-					break;
-				}
-				case "sierpinski": {
-					drawSierpinski();
-					break;
-				}
-				case "fern": {
-					drawFern();
-					break;
-				}
-				case "dragon": {
-					drawDragon();
-					break;
-				}
-				case "pythagoras": {
-					drawPythagoras();
-					break;
-				}
-				default: {
-					break;
-				}
-			}
-		};
-
-		cut();
-
-		const debouncedResize = debounce(() => {
-			resizeCanvas();
-			cut();
-		}, 150);
-
-		window.addEventListener("resize", debouncedResize);
-        const stopObservingSize = observeElementSize(wrapperRef.current, debouncedResize);
-
-		return () => {
-			debouncedResize.cancel();
-			window.removeEventListener("resize", debouncedResize);
-            stopObservingSize();
-			if (rafRef.current) {cancelAnimationFrame(rafRef.current);}
-		};
-
-	}, [type, drawSierpinski, drawKoch, drawFern, drawDragon, drawPythagoras, resizeCanvas]);
-
-    useEffect(() => {
-        const repaintTheme = () => {
-            const rgb = readColor();
-            currentColorRef.current = rgb[0];
-            fillFractal();
-        };
-        window.addEventListener('themeStorage', repaintTheme);
-        return () => { window.removeEventListener('themeStorage', repaintTheme); };
-    }, [fillFractal]);
-
-	return (
-		<div ref={wrapperRef} className={`relative ${className}`} style={{ ...style, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
-			<canvas ref={canvasRef} style={{ display: "block" , width: "100%", height: "100%"}}  />
-		</div>
-	);
-});
+	return <canvas ref={useCanvas(draw, { recolor: true })} className="canvas-fill" />;
+}

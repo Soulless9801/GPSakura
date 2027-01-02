@@ -7,24 +7,10 @@ import './ThreeD.css';
 import ColorSelector from '/src/components/tools/ColorSelector/ColorSelector';
 import Select from '/src/components/tools/Select/Select';
 import Slider from '/src/components/tools/Slider/Slider';
-import { createFallingLeaves, DEFAULT_LEAF_COUNT, MAX_LEAF_COUNT } from './TreeD';
 import DemoFrame from '/src/components/tools/DemoFrame/DemoFrame';
 import { observeElementSize } from '/src/utils/resize';
-import { createTreeModel, type TreeDefinition, type TreeModel } from './TreeD';
-import { TREE_MODELS } from './TreeD';
+import { createFallingLeaves, createTreeModel, DEFAULT_LEAF_COUNT, MAX_LEAF_COUNT, TREE_MODELS, type TreeDefinition, type TreeModel } from './TreeD';
 import { syncViewport } from './viewport';
-import type { ChaosAttractor } from '/src/components/experiments/Chaos/Chaos';
-
-interface Chaos3DProps {
-    attractor: ChaosAttractor;
-    width?: number | string;
-    height?: number | string;
-    refresh?: boolean;
-    speed?: number;
-    maxdepth?: number;
-    startColor?: string;
-    endColor?: string;
-}
 
 export default function ThreeD() {
     const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -120,7 +106,6 @@ export default function ThreeD() {
             controls.update();
             renderer.render(scene, camera);
         });
-        window.addEventListener('resize', resize);
 
         let frame = 0;
         let lastTime = performance.now();
@@ -137,7 +122,6 @@ export default function ThreeD() {
 
         return () => {
             stopObserving();
-            window.removeEventListener('resize', resize);
             window.cancelAnimationFrame(frame);
             controls.dispose();
             leaves.dispose();
@@ -162,7 +146,7 @@ export default function ThreeD() {
     return (
         <section className="demo-layout threed-container">
             <DemoFrame>
-                <canvas ref={canvasRef} className="threed-canvas" aria-label={`Interactive geometric ${model.label.toLowerCase()}`} />
+                <canvas ref={canvasRef} className="canvas-fill" aria-label={`Interactive geometric ${model.label.toLowerCase()}`} />
             </DemoFrame>
             <div className="ui-stack threed-controls">
                 <section className="ui-panel">
@@ -178,212 +162,5 @@ export default function ThreeD() {
                 </section>
             </div>
         </section>
-    );
-}
-
-export function Chaos3D({
-    attractor,
-    width,
-    height,
-    refresh,
-    speed = 0.001,
-    maxdepth = 10000,
-    startColor = "#0000ff",
-    endColor = "#ff0000",
-}: Chaos3DProps) {
-
-    const canvasRef = useRef<HTMLCanvasElement>(null);
-    const startColorRef = useRef<THREE.Color | null>(null);
-    const endColorRef = useRef<THREE.Color | null>(null);
-    const startColorValueRef = useRef(startColor);
-    const endColorValueRef = useRef(endColor);
-
-    useEffect(() => {
-        const canvas = canvasRef.current;
-
-        if (!canvas) {return;}
-        const canvasElement = canvas;
-
-        const scene = new THREE.Scene();
-
-        const renderer = new THREE.WebGLRenderer({ canvas, alpha: true });
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-
-        const camera = new THREE.PerspectiveCamera(75, 1, 0.1, 1000);
-        scene.add(camera);
-
-        const renderer_size = new THREE.Vector2();
-
-        function syncRendererSize() {
-            const nextWidth = Math.max(1, Math.floor(canvasElement.clientWidth));
-            const nextHeight = Math.max(1, Math.floor(canvasElement.clientHeight));
-
-            renderer.getSize(renderer_size);
-
-            if (renderer_size.x !== nextWidth || renderer_size.y !== nextHeight) {
-                renderer.setSize(nextWidth, nextHeight, false);
-                renderer.setViewport(0, 0, nextWidth, nextHeight);
-                camera.aspect = nextWidth / nextHeight;
-                camera.updateProjectionMatrix();
-            }
-        }
-
-        syncRendererSize();
-        window.addEventListener('resize', syncRendererSize);
-
-        const controls = new OrbitControls(camera, renderer.domElement);
-        controls.enableDamping = true;
-        controls.dampingFactor = 0.05;
-
-        const state = { ...attractor.start };
-        // Validate maxdepth input to prevent invalid numeric inputs from causing memory allocation issues
-        if (typeof maxdepth !== 'number' || !Number.isFinite(maxdepth) || maxdepth < 1) {
-            // If maxdepth is invalid, still return a cleanup function to dispose the
-            // renderer, controls, and resize listener that were allocated before validation.
-            return () => {
-                window.removeEventListener('resize', syncRendererSize);
-                controls.dispose();
-                renderer.dispose();
-                startColorRef.current = null;
-                endColorRef.current = null;
-            };
-        }
-        const max_points = Math.min(50000, maxdepth);
-        const pos = new Float32Array(max_points * 3);
-        const colors = new Float32Array(max_points * 3);
-        pos.set([state.x, state.y, state.z], 0);
-
-        const start_color = new THREE.Color(startColorValueRef.current);
-        const end_color = new THREE.Color(endColorValueRef.current);
-        startColorRef.current = start_color;
-        endColorRef.current = end_color;
-        const current_color = new THREE.Color();
-        current_color.copy(start_color);
-        colors.set([current_color.r, current_color.g, current_color.b], 0);
-
-        const position_attr = new THREE.BufferAttribute(pos, 3);
-        const color_attr = new THREE.BufferAttribute(colors, 3);
-
-        const geometry_a = new THREE.BufferGeometry();
-        geometry_a.setAttribute('position', position_attr);
-        geometry_a.setAttribute('color', color_attr);
-        geometry_a.setDrawRange(0, 1);
-
-        const geometry_b = new THREE.BufferGeometry();
-        geometry_b.setAttribute('position', position_attr);
-        geometry_b.setAttribute('color', color_attr);
-        geometry_b.setDrawRange(0, 0);
-
-        position_attr.needsUpdate = true;
-        color_attr.needsUpdate = true;
-
-        const material = new THREE.LineBasicMaterial({ vertexColors: true });
-        const line_a = new THREE.Line(geometry_a, material);
-        const line_b = new THREE.Line(geometry_b, material);
-        scene.add(line_a);
-        scene.add(line_b);
-
-        camera.position.set(attractor.view.x, attractor.view.y, attractor.view.z);
-        
-        camera.lookAt(0, 0, 0);
-
-        let frame: number | null = null;
-        let count_points = 1;
-        let total_points = 1;
-        let write_idx = 1 % max_points;
-
-        function drawA(): void {
-            const active = Math.min(count_points, max_points);
-            if (active <= 0) {return;}
-
-            if (active < max_points) {
-                geometry_a.setDrawRange(0, active);
-            } else {
-                const start_pos = write_idx;
-                const start_count = max_points - start_pos;
-                geometry_a.setDrawRange(start_pos, start_count);
-            }
-        }
-
-        function drawB(): void {
-            const active = Math.min(count_points, max_points);
-            if (active <= 0) {return;}
-
-            if (active < max_points) {
-                geometry_b.setDrawRange(0, 0);
-            } else {
-                geometry_b.setDrawRange(0, write_idx);
-            }
-        }
-
-        function advanceAttractor(): void {
-            const { x, y, z } = state;
-            const [dx, dy, dz] = attractor.step(x, y, z, attractor.params);
-
-            state.x = x + dx * 0.001;
-            state.y = y + dy * 0.001;
-            state.z = z + dz * 0.001;
-
-            total_points %= (2 * max_points);
-            const colorT = total_points < max_points ? total_points / max_points : 1 - (total_points - max_points) / max_points;
-            current_color.copy(start_color).lerp(end_color, colorT);
-
-            const write_offset = write_idx * 3;
-            pos.set([state.x, state.y, state.z], write_offset);
-            colors.set([current_color.r, current_color.g, current_color.b], write_offset);
-
-            write_idx = (write_idx + 1) % max_points;
-            if (count_points < max_points) {count_points += 1;}
-
-            total_points += 1;
-        }
-
-        function animate(): void {
-            frame = window.requestAnimationFrame(animate);
-
-            const steps_per_frame = Math.max(1, Math.floor(1000 * speed));
-            for (let i = 0; i < steps_per_frame; i += 1) {advanceAttractor();}
-
-            position_attr.needsUpdate = true;
-            color_attr.needsUpdate = true;
-            drawA();
-            drawB();
-            syncRendererSize();
-            
-            controls.update();
-            renderer.render(scene, camera);
-        }
-
-        animate();
-
-        return () => {
-            window.removeEventListener('resize', syncRendererSize);
-            if (frame !== null) {window.cancelAnimationFrame(frame);}
-            controls.dispose();
-            geometry_a.dispose();
-            geometry_b.dispose();
-            material.dispose();
-            renderer.dispose();
-            startColorRef.current = null;
-            endColorRef.current = null;
-        };
-    }, [speed, width, height, refresh, attractor, maxdepth]);
-
-    useEffect(() => {
-        startColorValueRef.current = startColor;
-        if (!startColorRef.current) {return;}
-        startColorRef.current.set(startColor);
-    }, [startColor]);
-
-    useEffect(() => {
-        endColorValueRef.current = endColor;
-        if (!endColorRef.current) {return;}
-        endColorRef.current.set(endColor);
-    }, [endColor]);
-
-    return (
-        <div style={{ width, height }}>
-            <canvas ref={canvasRef} className="threed-canvas" />
-        </div>
     );
 }

@@ -1,11 +1,9 @@
-import { useState, useEffect } from "react";
-import { loadValue } from "/src/utils/storage";
+import { lazy, Suspense, useState } from "react";
+import { useStoredState } from "/src/utils/storage";
 
 import ExperimentDemo from "/src/components/experiments/ExperimentDemo";
 
-import Chaos from "./Chaos";
-import type { ChaosAttractor } from "./Chaos";
-import { Chaos3D } from "/src/components/experiments/ThreeD/ThreeD";
+import Chaos, { type ChaosAttractor } from "./Chaos";
 import Select from "/src/components/tools/Select/Select";
 import Slider from "/src/components/tools/Slider/Slider";
 
@@ -13,13 +11,15 @@ import ColorSelector from "/src/components/tools/ColorSelector/ColorSelector";
 
 import "./ChaosDemo.css";
 
+// The 3D library is large, and most visits only need the 2D view.
+const Chaos3D = lazy(() => import("/src/components/experiments/ThreeD/Chaos3D"));
+
 export default function ChaosDemo() {
 
     type ChaosType = "lorenz" | "aizawa" | "halvorsen";
     const attractors: Record<ChaosType, ChaosAttractor> = {
 
         "lorenz" : {
-            dims: 3,
             params: { sigma: 10, rho: 28, beta: 8 / 3 },
             step: (x, y, z, p) => {
                 const dx = p.sigma * (y - x);
@@ -34,7 +34,6 @@ export default function ChaosDemo() {
         },
 
         "aizawa": {
-            dims: 3,
             params: { a: 0.95, b: 0.7, c: 0.6, d: 3.5, e: 0.25, f: 0.1 },
             step: (x, y, z, p) => {
                 const dx = (z - p.b) * x - p.d * y;
@@ -54,7 +53,6 @@ export default function ChaosDemo() {
         },
 
         "halvorsen": {
-            dims: 3,
             params: { a: 1.4 },
             step: (x, y, z, p) => {
                 const dx = -p.a * x - 4 * y - 4 * z - y * y;
@@ -77,64 +75,36 @@ export default function ChaosDemo() {
         { value: 'halvorsen', label: 'Halvorsen' },
     ];
 
-    const typeKey = 'chaosDemoType';
-    const speedKey = 'chaosDemoSpeed';
-    const pitchKey = 'chaosDemoPitch';
-    const yawKey = 'chaosDemoYaw';
-    const dimKey = 'chaosDemoDim';
-    const depthKey = 'chaosDemoDepth';
+    const [type, setType] = useStoredState<ChaosType>("chaosDemoType", "lorenz");
+    const [speed, setSpeed] = useStoredState("chaosDemoSpeed", 10);
+    const [pitch, setPitch] = useStoredState("chaosDemoPitch", 0);
+    const [yaw, setYaw] = useStoredState("chaosDemoYaw", 0);
+    const [dim, setDim] = useStoredState("chaosDemoDim", 2);
+    const [depth, setDepth] = useStoredState("chaosDemoDepth", 10000);
+    const [startColor, setStartColor] = useStoredState("chaosDemoStartColor", "#0000ff");
+    const [endColor, setEndColor] = useStoredState("chaosDemoEndColor", "#ff0000");
 
-    const scKey = 'chaosDemoStartColor';
-    const ecKey = 'chaosDemoEndColor';
+    const [run, setRun] = useState(0); // a new key starts the drawing over
 
-    const [type, setType] = useState<ChaosType>(() => loadValue<ChaosType>(typeKey, 'lorenz'));
-    const [speed, setSpeed] = useState<number>(() => loadValue(speedKey, 10));
-    const [pitch, setPitch] = useState<number>(() => loadValue(pitchKey, 0));
-    const [yaw, setYaw] = useState<number>(() => loadValue(yawKey, 0));
-    const [dim, setDim] = useState<number>(() => loadValue(dimKey, 2));
-    const [depth, setDepth] = useState<number>(() => loadValue(depthKey, 10000));
-
-    const [sc, setSc] = useState(() => loadValue(scKey, "#0000ff"));
-    const [ec, setEc] = useState(() => loadValue(ecKey, "#ff0000"));
-
-    const [refresh, setRefresh] = useState(false);
-
-    useEffect(() => { localStorage.setItem(typeKey, JSON.stringify(type)); }, [type]);
-    useEffect(() => { localStorage.setItem(speedKey, JSON.stringify(speed)); }, [speed]);
-    useEffect(() => { localStorage.setItem(pitchKey, JSON.stringify(pitch)); }, [pitch]);
-    useEffect(() => { localStorage.setItem(yawKey, JSON.stringify(yaw)); }, [yaw]);
-    useEffect(() => { localStorage.setItem(dimKey, JSON.stringify(dim)); }, [dim]);
-    useEffect(() => { localStorage.setItem(depthKey, JSON.stringify(depth)); }, [depth]);
-
-    useEffect(() => { localStorage.setItem(scKey, JSON.stringify(sc)); }, [sc]);
-    useEffect(() => { localStorage.setItem(ecKey, JSON.stringify(ec)); }, [ec]);
-
-    const display = (
-        <>
-            {dim === 2 && (
-                <Chaos
-                    attractor={attractors[type]}
-                    width={"100%"}
-                    height={"100%"}
-                    speed={speed}
-                    pitch={pitch * (Math.PI / 180)}
-                    yaw={yaw * (Math.PI / 180)}
-                    refresh={refresh}
-                />
-            )}
-            {dim === 3 && (
-                <Chaos3D 
-                    attractor={attractors[type]} 
-                    width={"100%"}
-                    height={"100%"}
-                    speed={speed}
-                    maxdepth={depth}
-                    refresh={refresh}
-                    startColor={sc}
-                    endColor={ec}
-                />
-            )}
-        </>
+    const display = dim === 2 ? (
+        <Chaos
+            key={run}
+            attractor={attractors[type]}
+            speed={speed}
+            pitch={pitch * (Math.PI / 180)}
+            yaw={yaw * (Math.PI / 180)}
+        />
+    ) : (
+        <Suspense fallback={null}>
+            <Chaos3D
+                key={run}
+                attractor={attractors[type]}
+                speed={speed}
+                maxdepth={depth}
+                startColor={startColor}
+                endColor={endColor}
+            />
+        </Suspense>
     );
 
     const controls = (
@@ -142,7 +112,7 @@ export default function ChaosDemo() {
             <div className='row g-3'>
                 <div className='col-12 chaosDemoSelects'>
                     <button
-                        onClick={() => { setRefresh(!refresh); }}
+                        onClick={() => { setRun(run + 1); }}
                     >
                         Refresh
                     </button>
@@ -180,7 +150,7 @@ export default function ChaosDemo() {
                         value={speed}
                         step={0.01}
                         places={2}
-                        onChange={e => { setSpeed(e); }} 
+                        onChange={setSpeed}
                         label="Speed"
                     />
                 </div>
@@ -191,7 +161,7 @@ export default function ChaosDemo() {
                                 min={-180} 
                                 max={180} 
                                 value={pitch}
-                                onChange={e => { setPitch(e); }} 
+                                onChange={setPitch}
                                 label="Pitch"
                             />
                         </div>
@@ -200,7 +170,7 @@ export default function ChaosDemo() {
                                 min={-180} 
                                 max={180} 
                                 value={yaw}
-                                onChange={e => { setYaw(e); }} 
+                                onChange={setYaw}
                                 label="Yaw"
                             />
                         </div>
@@ -215,13 +185,13 @@ export default function ChaosDemo() {
                                 max={50000} 
                                 value={depth}
                                 step={1000}
-                                onChange={e => { setDepth(e); }} 
+                                onChange={setDepth}
                                 label="Max Points"
                             />
                         </div>
                         <div className='chaosDemoColors col-12'>
-                            <ColorSelector value={sc} onChange={(newColor) => { setSc(newColor); }} label="Gradient Start"/>
-                            <ColorSelector value={ec} onChange={(newColor) => { setEc(newColor); }} label="Gradient End"/>
+                            <ColorSelector value={startColor} onChange={setStartColor} label="Gradient Start"/>
+                            <ColorSelector value={endColor} onChange={setEndColor} label="Gradient End"/>
                         </div>
                     </>
                 )}
@@ -232,4 +202,4 @@ export default function ChaosDemo() {
     return (
         <ExperimentDemo display={display} controls={controls} />
     );
-};
+}

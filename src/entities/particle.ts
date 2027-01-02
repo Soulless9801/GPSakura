@@ -48,10 +48,9 @@ export class Particle {
         this.adjustSpeed();
 
     }
-    draw(ctx: CanvasRenderingContext2D, fillCss: string): void {
+    draw(ctx: CanvasRenderingContext2D): void {
         ctx.beginPath();
         ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
-        ctx.fillStyle = fillCss;
         ctx.fill();
     }
     addFreeze(): void {

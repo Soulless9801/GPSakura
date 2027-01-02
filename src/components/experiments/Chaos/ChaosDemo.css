@@ -1,11 +1,7 @@
-.chaosControlsSliders, .chaosDemoSelects, .chaosDemoColors {
+.chaosDemoSelects, .chaosDemoColors {
     display: flex;
     flex-direction: column;
     gap: var(--space-4);
-}
-
-.chaosDemoLabel {
-    margin-right: var(--space-2);
 }
 
 .chaosDemoColors {

@@ -1,7 +1,3 @@
-.cellButton {
-    width: 100%;
-}
-
 .cellOptionButtonRow {
     display: flex;
     flex-wrap: wrap;

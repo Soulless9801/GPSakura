@@ -1,7 +1,14 @@
-import { observeElementSize } from "/src/utils/resize";
-import { useRef, useEffect, useCallback, useState, forwardRef, useImperativeHandle, memo, type CSSProperties } from "react";
-import { rgbToCss, readColor, type RGB } from "/src/utils/colors";
+import { useRef, useEffect, useImperativeHandle, memo, type Ref } from "react";
+import { animate } from "/src/services/canvas";
+import { rgbToCss, readColor } from "/src/utils/colors";
 import { debounce } from "/src/utils/debounce";
+import { observeElementSize } from "/src/utils/resize";
+
+/** Cells on each side of the grid; the canvas shows its middle. */
+const SIZE = 200;
+const CELL_PIXELS = 20;
+const BORDER = 1;
+const GRID_FADE_MS = 300;
 
 interface GameRules {
 	survive: number[];
@@ -9,20 +16,13 @@ interface GameRules {
 }
 
 interface GameOfLifeProps {
-	width?: number | string;
-	height?: number | string;
+	ref?: Ref<GameOfLifeRef>;
 	speed: number;
 	zoom: number;
 	rules: GameRules;
-	initCellSize?: number;
-	running?: boolean;
-	showGrid?: boolean;
-	interactive?: boolean;
-	initialRandom?: boolean;
-	randomProbability?: number;
-	gridTransition?: number;
-	style?: CSSProperties;
-	className?: string;
+	running: boolean;
+	showGrid: boolean;
+	interactive: boolean;
 }
 
 export interface GameOfLifeRef {
@@ -31,391 +31,151 @@ export interface GameOfLifeRef {
 	randomize: () => void;
 }
 
-export default memo(forwardRef<GameOfLifeRef, GameOfLifeProps>(function GameOfLife(
-	{
-		width,
-		height,
-		speed,
-		zoom,
-		rules,
-		initCellSize = 20,
-		running = true,
-		showGrid = true,
-		interactive = true,
-		initialRandom = false,
-		randomProbability = 0.18,
-		gridTransition = 300,
-		style = {},
-		className = "",
-	}: GameOfLifeProps,
-	ref
-) {
+function nextGeneration(grid: Uint8Array<ArrayBuffer>, rules: GameRules): Uint8Array<ArrayBuffer> {
+	return grid.map((alive, index) => {
+		const row = Math.floor(index / SIZE);
+		const col = index % SIZE;
+		let neighbors = -alive;
+		for (let r = Math.max(0, row - 1); r <= Math.min(SIZE - 1, row + 1); r++) {
+			for (let c = Math.max(0, col - 1); c <= Math.min(SIZE - 1, col + 1); c++) {
+				neighbors += grid[r * SIZE + c];
+			}
+		}
+		return (alive ? rules.survive : rules.birth).includes(neighbors) ? 1 : 0;
+	});
+}
 
-	// Wrapper
+export default memo(function GameOfLife({ ref, speed, zoom, rules, running, showGrid, interactive }: GameOfLifeProps) {
 
 	const wrapperRef = useRef<HTMLDivElement>(null);
-
-	// Canvas
-
 	const canvasRef = useRef<HTMLCanvasElement>(null);
+	const gridRef = useRef(new Uint8Array(SIZE * SIZE));
+	const gridOpacityRef = useRef(showGrid ? 1 : 0);
 
-	// Sizing
-
-	const [calcWidth, setCalcWidth] = useState<number>(typeof width === "number" ? width : 0);
-	const [calcHeight, setCalcHeight] = useState<number>(typeof height === "number" ? height : 0);
-
-	const [cellSize, setCellSize] = useState(initCellSize);
-
-	const resizeCanvas = useCallback(() => {
-        const canvas = canvasRef.current;
-        const wrapper = wrapperRef.current;
-        if (!canvas || !wrapper) {return;}
-		if (width) {wrapper.style.width = typeof width === "number" ? `${String(width)}px` : width;}
-		if (height) {wrapper.style.height = typeof height === "number" ? `${String(height)}px` : height;}
-
-		const rect = wrapper.getBoundingClientRect();
-
-		let cssW = rect.width;
-		let cssH = rect.height;
-
-		cssW = Math.floor(cssW / cellSize) * cellSize;
-		cssH = Math.floor(cssH / cellSize) * cellSize;
-
-		// Prevent showing more cells than the simulation grid supports
-		const intendedCols = Math.floor(cssW / cellSize);
-		const intendedRows = Math.floor(cssH / cellSize);
-		if (intendedCols > MAX) {cssW = MAX * cellSize;}
-		if (intendedRows > MAX) {cssH = MAX * cellSize;}
-
-		setCalcWidth(cssW);
-		setCalcHeight(cssH);
-
-		cssW = cssW + borderWidth.current;
-		cssH = cssH + borderWidth.current;
-
-		const dpr = window.devicePixelRatio || 1;
-		canvas.width = cssW * dpr;
-		canvas.height = cssH * dpr;
-		canvas.style.width = `${String(cssW)}px`;
-		canvas.style.height = `${String(cssH)}px`;
-        const ctx = canvas.getContext("2d");
-		ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
-    }, [width, height, cellSize]);
+	useImperativeHandle(ref, () => ({
+		clear() { gridRef.current.fill(0); },
+		step() { if (!running) {gridRef.current = nextGeneration(gridRef.current, rules);} },
+		randomize() { gridRef.current = gridRef.current.map(() => Math.random() < 0.18 ? 1 : 0); },
+	}), [running, rules]);
 
 	useEffect(() => {
-		resizeCanvas();
-	}, [cellSize])
-
-	// Color Refs
-
-	const currentPrimary = useRef<RGB>([0, 0, 0]);
-	const currentSecondary = useRef<RGB>([0, 0, 0]);
-
-	const opacityProgressRef = useRef(1);
-
-	const borderWidth = useRef(1);
-
-	useEffect(() => {
-		const rgb = readColor();
-		currentPrimary.current = rgb[0];
-		currentSecondary.current = rgb[1];
-
-		if (!showGrid) {opacityProgressRef.current = 0;}
-
-	}, []);
-
-
-	// Render Refs
-
-	const rafRef = useRef<number | null>(null);
-	const lastTimeRef = useRef(performance.now());
-	const accRef = useRef(0);
-
-	const pointerDownRef = useRef(false);
-
-	const runningRef = useRef(running);
-
-	useEffect(() => {
-		runningRef.current = running;
-	}, [running])
-
-	// Display + Grid
-
-	const MAX = 200
-	const createGrid = (size: number): Uint8Array<ArrayBuffer> => new Uint8Array(new ArrayBuffer(size));
-	type CellGrid = ReturnType<typeof createGrid>;
-
-	const [cols, setCols] = useState(() => Math.min(Math.floor(calcWidth / cellSize), MAX));
-	const [rows, setRows] = useState(() => Math.min(Math.floor(calcHeight / cellSize), MAX));
-
-	const initialGrid: CellGrid = createGrid(MAX * MAX);
-	const [grid, setGrid] = useState<CellGrid>(initialGrid);
-	const gridRef = useRef(grid);
-	gridRef.current = grid;
-
-	const initialDisplay: CellGrid = createGrid(rows * cols);
-	const [display, setDisplay] = useState<CellGrid>(initialDisplay);
-	const displayRef = useRef(display);
-	displayRef.current = display;
-
-	useEffect(() => {
-		const newDisplay = createGrid(rows * cols);
-		const xDiff = Math.max(0, Math.floor((MAX - cols) / 2));
-		const yDiff = Math.max(0, Math.floor((MAX - rows) / 2));
-		for (let i = 0; i < rows; i++) {
-			for (let j = 0; j < cols; j++) {
-				newDisplay[i * cols + j] = grid[(i + yDiff) * MAX + (j + xDiff)];
-			}
-		}
-		setDisplay(newDisplay);
-	}, [grid, rows, cols]);
-
-	// Step Generation
-
-	const stepGeneration = useCallback((): CellGrid => {
-		const out = createGrid(MAX * MAX);
-		
-		for (let r = 0; r < MAX; r++) {
-			for (let c = 0; c < MAX; c++) {
-				let n = 0;
-				for (let dr = -1; dr <= 1; dr++) {
-					for (let dc = -1; dc <= 1; dc++) {
-						if (dr === 0 && dc === 0) {continue;}
-						const rr = r + dr;
-						const cc = c + dc;
-						if (rr < 0 || rr >= MAX || cc < 0 || cc >= MAX) {continue;}
-						n += grid[rr * MAX + cc];
-					}
-				}
-				const alive = grid[r * MAX + c] === 1;
-				out[r * MAX + c] = (alive && rules.survive.includes(n)) || (!alive && rules.birth.includes(n)) ? 1 : 0;
-			}
-		}
-		
-		return out;
-	}, [grid, rules, MAX]);
-
-	// Draw Function
-
-	const draw = useCallback(() => {
 		const canvas = canvasRef.current;
-		if (!canvas) {return;}
-		const ctx = canvas.getContext("2d");
-		if (!ctx) {return;}
+		const wrapper = wrapperRef.current;
+		const ctx = canvas?.getContext("2d");
+		if (!canvas || !wrapper || !ctx) {return;}
 
-		ctx.clearRect(0, 0, canvas.clientWidth + borderWidth.current, canvas.clientHeight + borderWidth.current);
+		const cell = Math.floor(CELL_PIXELS * zoom / 100);
+		const interval = 1000 / speed;
+		let cols = 0, rows = 0;
+		let [primary, secondary] = readColor();
 
-		ctx.fillStyle = rgbToCss(currentPrimary.current);
+		/** Fits whole cells only, so the canvas is a little smaller than its box. */
+		const resize = () => {
+			const box = wrapper.getBoundingClientRect();
+			cols = Math.min(SIZE, Math.floor(box.width / cell));
+			rows = Math.min(SIZE, Math.floor(box.height / cell));
+			const width = cols * cell + BORDER;
+			const height = rows * cell + BORDER;
+			const scale = window.devicePixelRatio || 1;
+			canvas.width = width * scale;
+			canvas.height = height * scale;
+			canvas.style.width = `${String(width)}px`;
+			canvas.style.height = `${String(height)}px`;
+			ctx.setTransform(scale, 0, 0, scale, 0, 0);
+		};
 
-		const g = displayRef.current;
+		const indexOf = (row: number, col: number) =>
+			(row + Math.floor((SIZE - rows) / 2)) * SIZE + col + Math.floor((SIZE - cols) / 2);
 
-		for (let r = 0; r < rows; r++) {
-			const y = r * cellSize;
-			for (let c = 0; c < cols; c++) {
-				if (g[r * cols + c]) {
-					ctx.fillRect(c * cellSize, y, cellSize, cellSize);
-				}
-			}
-		}
+		const draw = () => {
+			const width = cols * cell + BORDER;
+			const height = rows * cell + BORDER;
+			ctx.clearRect(0, 0, width, height);
 
-		ctx.save();
-
-		ctx.globalAlpha = Math.max(0, opacityProgressRef.current);
-
-		ctx.strokeStyle = rgbToCss(currentSecondary.current); 
-		ctx.lineWidth = borderWidth.current;
-		ctx.beginPath();
-		for (let c = 0; c <= cols; c++) {
-			const x = c * cellSize + 0.5;
-			ctx.moveTo(x, 0);
-			ctx.lineTo(x, canvas.height + 1);
-		}
-		for (let r = 0; r <= rows; r++) {
-			const y = r * cellSize + 0.5;
-			ctx.moveTo(0, y);
-			ctx.lineTo(canvas.width + 1, y);
-		}
-		ctx.stroke();
-		ctx.restore();
-	}, [rows, cols, cellSize]);
-
-    useEffect(() => {
-        const repaintTheme = () => {
-            [currentPrimary.current, currentSecondary.current] = readColor();
-            draw();
-        };
-        window.addEventListener('themeStorage', repaintTheme);
-        return () => { window.removeEventListener('themeStorage', repaintTheme); };
-    }, [draw]);
-
-	// Render + grid visibility loop
-
-	useEffect(() => {
-		const stepInterval = speed > 0 ? 1000 / speed : Infinity; //updates per second
-		lastTimeRef.current = performance.now();
-		accRef.current = 0;
-
-		function loop(now: number): void {
-			const last = lastTimeRef.current || now;
-			const dt = Math.min(now - last, stepInterval); // stop lag
-			lastTimeRef.current = now;
-
-			if (runningRef.current) {
-				accRef.current += dt;
-				while (accRef.current >= stepInterval) {
-					setGrid(stepGeneration());
-					accRef.current -= stepInterval;
+			ctx.fillStyle = rgbToCss(primary);
+			for (let row = 0; row < rows; row++) {
+				for (let col = 0; col < cols; col++) {
+					if (gridRef.current[indexOf(row, col)]) {ctx.fillRect(col * cell, row * cell, cell, cell);}
 				}
 			}
 
-			const inc = gridTransition > 0 ? dt / gridTransition : 1;
-
-			if (opacityProgressRef.current < 1 && showGrid) {
-				opacityProgressRef.current = Math.min(1, opacityProgressRef.current + inc);
+			ctx.strokeStyle = rgbToCss(secondary);
+			ctx.lineWidth = BORDER;
+			ctx.globalAlpha = gridOpacityRef.current;
+			ctx.beginPath();
+			for (let col = 0; col <= cols; col++) {
+				ctx.moveTo(col * cell + 0.5, 0);
+				ctx.lineTo(col * cell + 0.5, height);
 			}
-			
-			if (opacityProgressRef.current > 0 && !showGrid) {
-				opacityProgressRef.current = Math.max(0, opacityProgressRef.current - inc);
+			for (let row = 0; row <= rows; row++) {
+				ctx.moveTo(0, row * cell + 0.5);
+				ctx.lineTo(width, row * cell + 0.5);
 			}
+			ctx.stroke();
+			ctx.globalAlpha = 1;
+		};
 
+		let lastTime = performance.now();
+		let waited = 0;
+		const stop = animate(now => {
+			const dt = Math.min(now - lastTime, interval);
+			lastTime = now;
+			if (running) {waited += dt;}
+			if (waited >= interval) {
+				gridRef.current = nextGeneration(gridRef.current, rules);
+				waited = 0;
+			}
+			const fade = (showGrid ? dt : -dt) / GRID_FADE_MS;
+			gridOpacityRef.current = Math.min(1, Math.max(0, gridOpacityRef.current + fade));
 			draw();
-			rafRef.current = requestAnimationFrame(loop);
-		}
+		});
 
-		if (rafRef.current) {cancelAnimationFrame(rafRef.current);}
-		rafRef.current = requestAnimationFrame(loop);
-
-		return () => {
-			if (rafRef.current) {cancelAnimationFrame(rafRef.current);}
-			rafRef.current = null;
+		const cellAt = (event: PointerEvent): number | null => {
+			const box = canvas.getBoundingClientRect();
+			const col = Math.floor((event.clientX - box.left) / box.width * cols);
+			const row = Math.floor((event.clientY - box.top) / box.height * rows);
+			return row >= 0 && row < rows && col >= 0 && col < cols ? indexOf(row, col) : null;
 		};
-	}, [speed, showGrid, stepGeneration, draw]);
-
-	useEffect(() => {
-		displayRef.current = display;
-		draw();
-	}, [display, draw]);
-
-	// Interaction
-
-	const toggleCellAt = useCallback(
-		(clientX: number, clientY: number, isSet: boolean | null = null): void => {
-			if (!interactive) {return;}
-			const canvas = canvasRef.current;
-			if (!canvas) {return;}
-			const rect = canvas.getBoundingClientRect();
-			const scaleX = rect.width / cols;
-			const scaleY = rect.height / rows;
-			const x = clientX - rect.left;
-			const y = clientY - rect.top;
-			const c = Math.floor(x / scaleX);
-			const r = Math.floor(y / scaleY);
-			if (r < 0 || r >= rows || c < 0 || c >= cols) {return;}
-			const xDiff = Math.max(0, Math.floor((MAX - cols) / 2));
-			const yDiff = Math.max(0, Math.floor((MAX - rows) / 2));
-			setGrid((prev) => {
-					const next = createGrid(prev.length);
-					next.set(prev);
-				const coord = (r + yDiff) * MAX + (c + xDiff);
-				if (isSet === null) {next[coord] = 1 - next[coord];}
-				else {next[coord] = isSet ? 1 : 0;}
-				return next;
-			});
-		},
-		[rows, cols, cellSize, interactive]
-	);
-
-
-	useEffect(() => {
-		const canvas = canvasRef.current;
-		if (!canvas) {return;}
-
-		const debouncedResize = debounce(resizeCanvas, 150);
-
-		const handlePointerDown = (e: PointerEvent): void => {
-			pointerDownRef.current = true;
-			toggleCellAt(e.clientX, e.clientY, null);
+		let pointerDown = false;
+		const handlePointerDown = (event: PointerEvent): void => {
+			pointerDown = true;
+			const index = cellAt(event);
+			if (interactive && index !== null) {gridRef.current[index] ^= 1;}
+		};
+		const handlePointerMove = (event: PointerEvent): void => {
+			if (!interactive || !pointerDown) {return;}
+			const index = cellAt(event);
+			if (index !== null) {gridRef.current[index] = 1;}
+		};
+		const handlePointerUp = (): void => { pointerDown = false; };
+		const repaint = (): void => {
+			[primary, secondary] = readColor();
+			draw();
 		};
 
-		const handlePointerMove = (e: PointerEvent): void => {
-			if (!pointerDownRef.current) {return;}
-			toggleCellAt(e.clientX, e.clientY, true);
-		};
-		const handlePointerUp = () => {
-			pointerDownRef.current = false;
-		};
-
+		resize();
+		const debouncedResize = debounce(resize, 150);
+		const stopObserving = observeElementSize(wrapper, debouncedResize);
 		canvas.addEventListener("pointerdown", handlePointerDown);
 		window.addEventListener("pointermove", handlePointerMove);
 		window.addEventListener("pointerup", handlePointerUp);
-		window.addEventListener("resize", debouncedResize);
-        const stopObservingSize = observeElementSize(wrapperRef.current, debouncedResize);
-		
+		window.addEventListener("themeStorage", repaint);
 		return () => {
+			stop();
 			debouncedResize.cancel();
+			stopObserving();
 			canvas.removeEventListener("pointerdown", handlePointerDown);
 			window.removeEventListener("pointermove", handlePointerMove);
 			window.removeEventListener("pointerup", handlePointerUp);
-			window.removeEventListener("resize", debouncedResize);
-            stopObservingSize();
+			window.removeEventListener("themeStorage", repaint);
 		};
-	}, [toggleCellAt]);
-
-	// Grid Functions
-
-	const clearGrid = useCallback(() => {
-		const g = createGrid(MAX * MAX);
-		setGrid(g);
-	}, []);
-
-	const randomizeGrid = useCallback((prob = randomProbability) => {
-		const g = createGrid(MAX * MAX);
-		for (let i = 0; i < g.length; i++) {
-			g[i] = Math.random() < prob ? 1 : 0;
-		}
-		setGrid(g);
-	}, [randomProbability]);
-
-	useEffect(() => {
-		setCellSize(Math.floor(initCellSize * zoom / 100));
-	}, [zoom]);
-
-	useEffect(() => {
-		const newCols = Math.min(Math.floor(calcWidth / cellSize), MAX);
-		const newRows = Math.min(Math.floor(calcHeight / cellSize), MAX);
-
-		setCols(newCols);
-		setRows(newRows);
-
-	}, [calcWidth, calcHeight, cellSize]);
-
-	useEffect(() => {
-		if (initialRandom) {randomizeGrid(randomProbability);}
-	}, [initialRandom, randomProbability, randomizeGrid]);
-
-	// Exposed Functions
-
-	useImperativeHandle(ref, () => ({
-			clear() {
-				clearGrid();
-			},
-			step() {
-				if (runningRef.current) {return;} //duplicate
-				setGrid(stepGeneration());
-			},
-			randomize() {
-				randomizeGrid(randomProbability);
-			}
-		}), [clearGrid, stepGeneration]);
-
-	// Return
+	}, [speed, zoom, rules, running, showGrid, interactive]);
 
 	return (
-		<div ref={wrapperRef} className={`relative ${className}`} style={{ ...style, display: 'flex', justifyContent: 'center', alignItems: 'center', touchAction: interactive ? 'none' : 'auto' }}>
-			<canvas
-				ref={canvasRef}
-				style={{ display: 'block' }}
-			/>
+		<div ref={wrapperRef} className="canvas-fill" style={{
+			display: "flex", justifyContent: "center", alignItems: "center", touchAction: interactive ? "none" : "auto",
+		}}>
+			<canvas ref={canvasRef} />
 		</div>
 	);
-}));
+});

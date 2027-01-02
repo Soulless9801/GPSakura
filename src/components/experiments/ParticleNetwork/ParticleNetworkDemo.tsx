@@ -1,58 +1,24 @@
-import { useState, useEffect } from 'react';
-import { loadValue } from "/src/utils/storage";
+import { useStoredState } from "/src/utils/storage";
 
 import ExperimentDemo from '/src/components/experiments/ExperimentDemo';
 
 import ParticleNetwork from './ParticleNetwork';
 import Slider from '/src/components/tools/Slider/Slider';
 
-import './ParticleNetworkDemo.css';
-
 export default function ParticleNetworkDemo() {
 
-	const numParticlesKey = 'particleNetworkDemoNumParticles';
-	const particleRadiusKey = 'particleNetworkDemoParticleRadius';
-	const connectionDistanceKey = 'particleNetworkDemoConnectionDistance';
-	const speedKey = 'particleNetworkDemoSpeed';
-	const mouseRadiusKey = 'particleNetworkDemoMouseRadius';
-	const mouseStrengthKey = 'particleNetworkDemoMouseStrength';
-	const interactiveKey = 'particleNetworkDemoInteractive';
-
-	const [numParticles, setNumParticles] = useState(() => loadValue(numParticlesKey, 100));
-	const [particleRadius, setParticleRadius] = useState(() => loadValue(particleRadiusKey, 2));
-	const [connectionDistance, setConnectionDistance] = useState(() => loadValue(connectionDistanceKey, 120));
-	const [speed, setSpeed] = useState(() => loadValue(speedKey, 0.5));
-	const [mouseRadius, setMouseRadius] = useState(() => loadValue(mouseRadiusKey, 60));
-	const [mouseStrength, setMouseStrength] = useState(() => loadValue(mouseStrengthKey, 0.3));
-	const [interactive, setInteractive] = useState(() => loadValue(interactiveKey, true));
-
-	const minParticles = 10;
-	const maxParticles = 200;
-	const minRadius = 1;
-	const maxRadius = 8;
-	const minDist = 40;
-	const maxDist = 240;
-	const minSpeed = 0.1;
-	const maxSpeed = 3;
-	const minMouseRadius = 10;
-	const maxMouseRadius = 200;
-	const minMouseStr = 0;
-	const maxMouseStr = 2;
-
-	useEffect(() => { localStorage.setItem(numParticlesKey, JSON.stringify(numParticles)); }, [numParticles]);
-	useEffect(() => { localStorage.setItem(particleRadiusKey, JSON.stringify(particleRadius)); }, [particleRadius]);
-	useEffect(() => { localStorage.setItem(connectionDistanceKey, JSON.stringify(connectionDistance)); }, [connectionDistance]);
-	useEffect(() => { localStorage.setItem(speedKey, JSON.stringify(speed)); }, [speed]);
-	useEffect(() => { localStorage.setItem(mouseRadiusKey, JSON.stringify(mouseRadius)); }, [mouseRadius]);
-	useEffect(() => { localStorage.setItem(mouseStrengthKey, JSON.stringify(mouseStrength)); }, [mouseStrength]);
-	useEffect(() => { localStorage.setItem(interactiveKey, JSON.stringify(interactive)); }, [interactive]);
+	const [numParticles, setNumParticles] = useStoredState('particleNetworkDemoNumParticles', 100);
+	const [particleRadius, setParticleRadius] = useStoredState('particleNetworkDemoParticleRadius', 2);
+	const [connectionDistance, setConnectionDistance] = useStoredState('particleNetworkDemoConnectionDistance', 120);
+	const [speed, setSpeed] = useStoredState('particleNetworkDemoSpeed', 0.5);
+	const [mouseRadius, setMouseRadius] = useStoredState('particleNetworkDemoMouseRadius', 60);
+	const [mouseStrength, setMouseStrength] = useStoredState('particleNetworkDemoMouseStrength', 0.3);
+	const [interactive, setInteractive] = useStoredState('particleNetworkDemoInteractive', true);
 
 	const display = (
 		<ParticleNetwork
 			numParticles={numParticles}
 			connectionDistance={connectionDistance}
-			width="100%"
-			height="100%"
 			particleRadius={particleRadius}
 			speed={speed}
 			pointerRadius={mouseRadius}
@@ -64,10 +30,10 @@ export default function ParticleNetworkDemo() {
 	const controls = (
 		<>
 			<div className="row g-3">
-				<Slider min={minParticles} max={maxParticles} value={numParticles} onChange={e => { setNumParticles(e); }} label="Particles"/>
-				<Slider min={minRadius} max={maxRadius} value={particleRadius} onChange={e => { setParticleRadius(e); }} label="Size" />
-				<Slider min={minDist} max={maxDist} value={connectionDistance} onChange={e => { setConnectionDistance(e); }} label="Distance" />
-				<Slider min={minSpeed} max={maxSpeed} step={0.01} places={2} value={speed} onChange={e => { setSpeed(e); }} label="Speed" />
+				<Slider min={10} max={200} value={numParticles} onChange={setNumParticles} label="Particles"/>
+				<Slider min={1} max={8} value={particleRadius} onChange={setParticleRadius} label="Size" />
+				<Slider min={40} max={240} value={connectionDistance} onChange={setConnectionDistance} label="Distance" />
+				<Slider min={0.1} max={3} step={0.01} places={2} value={speed} onChange={setSpeed} label="Speed" />
 				<hr/>
 				<div>
 					<button onClick={() => {
@@ -76,8 +42,8 @@ export default function ParticleNetworkDemo() {
 						Interactive
 					</button>
 				</div>
-				<Slider min={minMouseRadius} max={maxMouseRadius} value={mouseRadius} onChange={e => { setMouseRadius(e); }} label="Mouse Radius" disabled={!interactive}/>
-				<Slider min={minMouseStr} max={maxMouseStr} step={0.01} places={2} value={mouseStrength} onChange={e => { setMouseStrength(e); }} label="Mouse Str" disabled={!interactive}/>
+				<Slider min={10} max={200} value={mouseRadius} onChange={setMouseRadius} label="Mouse Radius" disabled={!interactive}/>
+				<Slider min={0} max={2} step={0.01} places={2} value={mouseStrength} onChange={setMouseStrength} label="Mouse Str" disabled={!interactive}/>
 			</div>
 		</>
 	);

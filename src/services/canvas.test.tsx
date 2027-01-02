@@ -8,6 +8,15 @@ import ParticleNetwork from '../components/experiments/ParticleNetwork/ParticleN
 import GameOfLife from '../components/experiments/GameOfLife/GameOfLife';
 import FreqGuesser from '../components/games/FreqGuesser/FreqGuesser';
 
+const testAttractor: ChaosAttractor = {
+    params: { sigma: 10, rho: 28, beta: 8 / 3 },
+    step: (x: number, _y: number, _z: number, _p: Record<string, number>): [number, number, number] => [x, 0, 0],
+    speedFactor: 5000,
+    scaleFactor: 5,
+    start: { x: 0.1, y: 0.1, z: 0.1 },
+    view: { x: 0, y: 0, z: 0 },
+};
+
 const paints: string[] = [];
 beforeEach(() => {
     paints.length = 0;
@@ -40,10 +49,10 @@ afterEach(() => {
 });
 
 it.each([
-    ['Chaos', <Chaos />],
+    ['Chaos', <Chaos attractor={testAttractor} pitch={0} yaw={0} speed={1} />],
     ['Fractal', <Fractal type="koch" depth={1} speed={1} angle={0} />],
     ['Particle network', <ParticleNetwork numParticles={2} connectionDistance={100} />],
-    ['Cellular automaton', <GameOfLife speed={1} zoom={1} running={false} rules={{ survive: [2, 3], birth: [3] }} />],
+    ['Cellular automaton', <GameOfLife speed={1} zoom={1} running={false} showGrid interactive rules={{ survive: [2, 3], birth: [3] }} />],
     ['Frequency guesser', <FreqGuesser signal={new Float32Array([0, 1, 0])} components={1} />],
 ])('%s repaints theme colors synchronously even when animation frames are suspended', (_name, component) => {
     const { unmount } = render(component);
@@ -60,32 +69,25 @@ it.each([
     expect(paints).toEqual([]);
 });
 
-const testAttractor: ChaosAttractor = {
-    dims: 3,
-    params: { sigma: 10, rho: 28, beta: 8 / 3 },
-    step: (x: number, _y: number, _z: number, _p: Record<string, number>): [number, number, number] => [x, 0, 0],
-    speedFactor: 5000,
-    scaleFactor: 5,
-    start: { x: 0.1, y: 0.1, z: 0.1 },
-    view: { x: 0, y: 0, z: 0 },
-};
+it('stops the old animation before a changed drawing starts', () => {
+    const { rerender } = render(<Chaos attractor={testAttractor} pitch={0} yaw={0} speed={1} />);
+    expect(cancelAnimationFrame).not.toHaveBeenCalled();
+    rerender(<Chaos attractor={testAttractor} pitch={0} yaw={0} speed={2} />);
+    expect(cancelAnimationFrame).toHaveBeenCalledOnce();
+});
 
-it('calls cancelAnimationFrame when refresh prop changes', () => {
-    const cancelSpy = vi.fn();
-    vi.stubGlobal('cancelAnimationFrame', cancelSpy);
+it('draws again at the new size after a resize, but not when the size is the same', () => {
+    vi.useFakeTimers();
+    const { container } = render(<Fractal type="koch" depth={1} speed={1} angle={0} />);
+    paints.length = 0;
+    window.dispatchEvent(new Event('resize'));
+    vi.advanceTimersByTime(200);
+    expect(paints).toEqual([]);
 
-    // rafRef.current will store 1 because requestAnimationFrame returns 1
-    vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1));
-
-    const { rerender } = render(<Chaos attractor={testAttractor} refresh={false} />);
-
-    // Record calls made during initial mount
-    const initialCalls = cancelSpy.mock.calls.length;
-
-    act(() => { rerender(<Chaos attractor={testAttractor} refresh={true} />); });
-
-    // After the refresh prop changes, cancelAnimationFrame must be called
-    // to stop the old animation loop and restart from attractor.start.
-    // With the bug, refresh is never destructured so this call never happens.
-    expect(cancelSpy.mock.calls.length).toBeGreaterThan(initialCalls);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(250);
+    window.dispatchEvent(new Event('resize'));
+    vi.advanceTimersByTime(200);
+    expect(paints).toHaveLength(1);
+    expect(container.querySelector('canvas')?.width).toBe(250);
+    vi.useRealTimers();
 });

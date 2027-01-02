@@ -134,15 +134,13 @@ describe("Particle", () => {
             beginPath: vi.fn(),
             arc: vi.fn(),
             fill: vi.fn(),
-            fillStyle: "",
         };
         const p = make(1, 4);
         p.x = 10;
         p.y = 20;
-        p.draw(ctx as unknown as CanvasRenderingContext2D, "rgb(1, 2, 3)");
+        p.draw(ctx as unknown as CanvasRenderingContext2D);
         expect(ctx.beginPath).toHaveBeenCalledOnce();
         expect(ctx.arc).toHaveBeenCalledWith(10, 20, 4, 0, Math.PI * 2);
-        expect(ctx.fillStyle).toBe("rgb(1, 2, 3)");
         expect(ctx.fill).toHaveBeenCalledOnce();
     });
 });

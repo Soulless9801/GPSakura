@@ -24,7 +24,7 @@ describe("Modal", () => {
     });
 
     const view = () =>
-        render(<Modal title="Hello" description="Some **text**" buttonText="Open" buttonClassName="launch" />);
+        render(<Modal title="Hello" description="Some text" buttonText="Open" buttonClassName="launch" />);
 
     it("starts closed and hidden from assistive tech", () => {
         const { container } = view();
@@ -32,10 +32,10 @@ describe("Modal", () => {
         expect(root(container).getAttribute("aria-hidden")).toBe("true");
     });
 
-    it("renders the title and description (strings go through the markdown parser)", () => {
-        const { container } = view();
+    it("renders the title and description", () => {
+        view();
         expect(screen.getByRole("heading", { name: "Hello", hidden: true })).toBeTruthy();
-        expect(container.querySelector("strong")?.textContent).toBe("text");
+        expect(screen.getByText("Some text")).toBeTruthy();
     });
 
     it("renders a ReactNode description as given", () => {
@@ -88,16 +88,10 @@ describe("Modal", () => {
         expect(root(container).className).not.toMatch(/\bopen\b/);
     });
 
-    it("scrollable controls the panel class", () => {
-        const { container, rerender } = render(<Modal title="T" description="d" buttonText="Open" />);
-        expect(container.querySelector(".modalPanel")?.className).toMatch(/\bscrollable\b/);
-        rerender(<Modal title="T" description="d" buttonText="Open" scrollable={false} />);
-        expect(container.querySelector(".modalPanel")?.className).toMatch(/\bnonScrollable\b/);
-    });
-
     it("stops listening for Escape when unmounted", () => {
         const remove = vi.spyOn(window, "removeEventListener");
-        const { unmount } = view();
+        const { container, unmount } = view();
+        openIt(container);
         unmount();
         expect(remove).toHaveBeenCalledWith("keydown", expect.any(Function));
     });

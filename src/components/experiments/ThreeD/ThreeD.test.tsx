@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import * as THREE from 'three';
 import ThreeD from './ThreeD';
 import { TREE_MODELS } from './TreeD';
@@ -40,7 +40,6 @@ beforeEach(() => {
     vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1));
     vi.stubGlobal('cancelAnimationFrame', vi.fn());
 });
-afterEach(cleanup);
 
 it('switches models without rebuilding the renderer, preserves view/count and restores each palette', () => {
     const { unmount } = render(<ThreeD />);

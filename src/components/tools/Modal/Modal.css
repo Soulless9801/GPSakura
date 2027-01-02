@@ -32,15 +32,12 @@
     width: max-content;
     min-width: min(20rem, calc(100vw - 2rem));
     max-width: min(48rem, calc(100vw - 2rem));
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
     padding-top: var(--space-7);
     overscroll-behavior: contain;
     --component-transitions: transform var(--interaction-duration) ease, opacity var(--interaction-duration) ease;
     box-shadow: var(--shadow-popover);
-}
-
-.modalPanel.scrollable, .modalPanel.nonScrollable {
-    max-height: calc(100dvh - 2rem);
-    overflow-y: auto;
 }
 
 .modalRoot.open .modalPanel {

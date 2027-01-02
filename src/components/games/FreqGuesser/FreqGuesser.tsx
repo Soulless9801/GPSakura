@@ -1,164 +1,42 @@
-import { observeElementSize } from '/src/utils/resize';
-import { useRef, useEffect, useCallback, type CSSProperties } from "react";
-import { readColor, rgbToCss, type RGB } from "/src/utils/colors";
+import { useCallback } from "react";
+import { useCanvas } from "/src/services/canvas";
+import { readColor, rgbToCss } from "/src/utils/colors";
 
 interface FreqGuesserProps {
     signal: Float32Array;
-    width?: number | string;
-    height?: number | string;
     components: number;
-    className?: string;
-    style?: CSSProperties;
-
 }
 
-interface CanvasState { ctx: CanvasRenderingContext2D; width: number; height: number; }
-
-export default function FreqGuesser({ signal, width, height, components, className = "", style = {} }: FreqGuesserProps) {
-
-    const wrapperRef = useRef<HTMLDivElement>(null);
-
-    const canvasRef = useRef<HTMLCanvasElement>(null);
-
-    const resizeCanvas = useCallback(() => {
-        const canvas = canvasRef.current;
-        const wrapper = wrapperRef.current;
-        if (!canvas || !wrapper) {return;}
-        if (width) {wrapper.style.width = typeof width === "number" ? `${String(width)}px` : width;}
-        if (height) {wrapper.style.height = typeof height === "number" ? `${String(height)}px` : height;}
-
-        const dpr = window.devicePixelRatio || 1;
-        const cssW = canvas.clientWidth || wrapper.clientWidth;
-        const cssH = canvas.clientHeight || wrapper.clientHeight;
-        canvas.width = Math.floor(cssW * dpr);
-        canvas.height = Math.floor(cssH * dpr);
-        const ctx = canvas.getContext("2d");
-        ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
-    }, [width, height]);
-
-    useEffect(() => {
-        resizeCanvas();
-    }, []);
-
-	const currentColorRef = useRef<RGB>([0, 0, 0]);
-    const secondaryColorRef = useRef<RGB>([0, 0, 0]);
-
-    useEffect(() => {
-        const rgb = readColor();
-        currentColorRef.current = rgb[0];
-        secondaryColorRef.current = rgb[1];
-    }, []);
-
-    const getCTX = (): CanvasState | null => {
-        const canvas = canvasRef.current;
-        if (!canvas) {return null;}
-
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {return null;}
-
-        const W = ctx.canvas.clientWidth;
-        const H = ctx.canvas.clientHeight;
-
-        return { ctx, width: W, height: H };
-    }
-
-    const drawAxis = useCallback(() => {
-        
-        const state = getCTX();
-        if (!state) {return;}
-        const { ctx, width: W, height: H } = state;
-
-        ctx.strokeStyle = rgbToCss(secondaryColorRef.current);
+export default function FreqGuesser({ signal, components }: FreqGuesserProps) {
+    const draw = useCallback((ctx: CanvasRenderingContext2D, width: number, height: number) => {
+        const middle = height / 2;
+        const [primary, secondary] = readColor().map(rgbToCss);
         ctx.lineWidth = 2;
+
+        // The axes, with a tick for every component above and below the middle.
+        ctx.strokeStyle = secondary;
         ctx.globalAlpha = 0.4;
-
         ctx.beginPath();
-
         ctx.moveTo(0, 0);
-        ctx.lineTo(0, H);
-
-        ctx.moveTo(0, H / 2);
-        ctx.lineTo(W, H / 2);
-
-        for (let i = 1; i <= components; i++){
-            const y = H / 2 + H / 2 / components * i;
+        ctx.lineTo(0, height);
+        ctx.moveTo(0, middle);
+        ctx.lineTo(width, middle);
+        for (let i = -components; i <= components; i++) {
+            const y = middle + middle / components * i;
             ctx.moveTo(0, y);
             ctx.lineTo(5, y);
         }
-
-        for (let i = 1; i <= components; i++){
-            const y = H / 2 - H / 2 / components * i;
-            ctx.moveTo(0, y);
-            ctx.lineTo(5, y);
-        }
-
         ctx.stroke();
-
         ctx.globalAlpha = 1;
-        
-    }, [components]);
 
-    const drawSignal = useCallback(() => {
-        
-        const state = getCTX();
-        if (!state) {return;}
-        const { ctx, width: W, height: H } = state;
-
-        ctx.clearRect(0, 0, W, H);
-
-        // normalize vertically
-        const max = 3 * components;
-        const midY = H / 2;
-
-        drawAxis();
-
-        ctx.strokeStyle = rgbToCss(currentColorRef.current);
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = primary;
         ctx.beginPath();
-
-        signal.forEach((v, i) => {
-            const x = (i / (signal.length - 1)) * W;
-            const y = midY - (v / max) * (H * 0.4);
-            if (i === 0) {ctx.moveTo(x, y);}
-            else {ctx.lineTo(x, y);}
+        signal.forEach((value, i) => {
+            ctx.lineTo(i / (signal.length - 1) * width, middle - value / (3 * components) * height * 0.4);
         });
-
         ctx.stroke();
+        return undefined;
+    }, [signal, components]);
 
-    }, [signal, components, drawAxis]);
-
-    useEffect(() => {
-
-        drawSignal();
-
-        const handleResize = () => {
-			resizeCanvas();
-            drawSignal();
-		};
-
-		window.addEventListener("resize", handleResize);
-        const stopObservingSize = observeElementSize(wrapperRef.current, handleResize);
-
-		return () => {
-			window.removeEventListener("resize", handleResize);
-            stopObservingSize();
-		};
-    }, [resizeCanvas, width, height, signal])
-
-    useEffect(() => {
-        const repaintTheme = () => {
-            const rgb = readColor();
-            currentColorRef.current = rgb[0];
-            secondaryColorRef.current = rgb[1];
-            drawSignal();
-        };
-        window.addEventListener('themeStorage', repaintTheme);
-        return () => { window.removeEventListener('themeStorage', repaintTheme); };
-    }, [drawSignal]);
-
-    return (
-		<div ref={wrapperRef} className={`relative ${className}`} style={{ ...style, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
-			<canvas ref={canvasRef} style={{ display: "block" , width: "100%", height: "100%"}}  />
-		</div>
-	);
+    return <canvas ref={useCanvas(draw)} className="canvas-fill" />;
 }
