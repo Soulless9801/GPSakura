@@ -448,6 +448,114 @@ describe("stand and settlement", () => {
     });
 });
 
+describe("requests that overlap or fail halfway", () => {
+    const SAVE_HAND = 'update "games"';
+    const DEAL = /insert into "?games/;
+
+    /** a hand to stand on that ends this way, already started with a bet of 50 */
+    async function started(winner: string): Promise<{ roomId: unknown }> {
+        seedGame(standSeed(winner));
+        const start = await as(1, "start", { payload: { bet_amount: 50 } });
+        expect(start.status).toBe(200);
+        return { roomId: start.json.id };
+    }
+
+    it("two refills both count", async () => {
+        const hold = harness.hold('select "money"', { count: 2 });
+        const both = [as(1, "refill"), as(1, "refill")];
+        await hold.reached;
+        hold.release();
+        expect((await Promise.all(both)).map(({ json }) => json.money).sort()).toEqual([2000, 3000]);
+        expect(await money(1)).toBe(3000);
+    });
+
+    it("two stands pay once, and the later one is told that the hand has changed", async () => {
+        const room = await started("player");
+        const hold = harness.hold(SAVE_HAND);
+        const late = as(1, "stand", room);
+        await hold.reached;
+        expect((await as(1, "stand", room)).json.money).toBe(1050);
+        hold.release();
+        expect(await late).toMatchObject({ status: 409, json: { error: "The hand has changed" } });
+        expect(await money(1)).toBe(1050);
+    });
+
+    it("a hit that overlaps a stand changes nothing", async () => {
+        const room = await started("dealer");
+        const hold = harness.hold(SAVE_HAND);
+        const late = as(1, "hit", room);
+        await hold.reached;
+        await as(1, "stand", room);
+        const saved = await storedGames();
+        hold.release();
+        expect((await late).status).toBe(409);
+        expect(await storedGames()).toEqual(saved);
+        expect(await money(1)).toBe(950);
+    });
+
+    it("a refill during a stand is not lost", async () => {
+        const room = await started("dealer");
+        const hold = harness.hold(SAVE_HAND);
+        const stand = as(1, "stand", room);
+        await hold.reached;
+        await as(1, "refill");
+        hold.release();
+        expect((await stand).json.money).toBe(1950);
+        expect(await money(1)).toBe(1950);
+    });
+
+    it("a hand that could not be saved is not charged until it is", async () => {
+        const room = await started("dealer");
+        harness.failNext(SAVE_HAND, { network: "offline" });
+        expect((await as(1, "stand", room)).status).toBe(500);
+        expect(await money(1)).toBe(1000);
+        expect((await as(1, "stand", room)).json.money).toBe(950);
+        expect(await money(1)).toBe(950);
+    });
+
+    it("a hand without a player is refused before anything is saved", async () => {
+        const room = await started("dealer");
+        await harness.drizzle.delete(players).where(eq(players.id, 1));
+        const before = await storedGames();
+        for (const action of ["hit", "stand"]) {
+            expect((await as(1, action, room)).json.error).toBe("Player not found");
+        }
+        expect(await storedGames()).toEqual(before);
+    });
+
+    it("two starts deal one hand", async () => {
+        const hold = harness.hold(DEAL, { count: 2 });
+        const both = [1, 2].map(() => as(1, "start", { payload: { bet_amount: 50 } }));
+        await hold.reached;
+        hold.release();
+        const replies = await Promise.all(both);
+        expect(replies.map(({ status }) => status).sort()).toEqual([200, 409]);
+        expect(replies.find(({ status }) => status === 409)?.json.error).toBe("Finish your current hand first");
+        expect(await storedGames()).toHaveLength(1);
+    });
+
+    // The test database runs one batch after another, so the test above would pass without the lock.
+    it("a start locks the player in a statement of its own before it deals", async () => {
+        await started("dealer");
+        const deal = harness.queries.findIndex(({ query }) => DEAL.test(query));
+        const { batch } = harness.queries[deal];
+        expect(batch).not.toBeNull();
+        const before = harness.queries.slice(0, deal).filter((query) => query.batch === batch);
+        expect(before.map(({ query }) => query)).toEqual([expect.stringMatching(/from "players".* for update$/)]);
+    });
+
+    it("`load` prefers the open hand to a newer finished one", async () => {
+        const room = await started("dealer");
+        await harness.drizzle.insert(games).values(
+            { player_id: 1, bet_amount: 10, player_cards: 2, dealer_cards: 2, deck_seed: 5, settled: true },
+        );
+        expect((await as(1, "start", { payload: { bet_amount: 10 } })).status).toBe(409);
+        expect((await as(1, "load")).json.id).toBe(room.roomId);
+        await as(1, "stand", room);
+        expect((await as(1, "load")).json.id).toBe(Number(room.roomId) + 1);
+    });
+});
+
 // Added regression test for the security fix
 describe("security", () => {
     it("rejects access to non-existent player records even with valid signature", async () => {

@@ -6,7 +6,7 @@ dotenv.config();
 import { verify } from "./create-session";
 import type { Identity } from "../../src/utils/verify";
 
-import { eq, and } from "drizzle-orm";
+import { and, desc, eq, exists, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/neon-http";
 import { neon } from "@neondatabase/serverless";
 import { games, players } from "../../db/schema";
@@ -15,43 +15,15 @@ import * as BJGame from "../../src/blackjack/core/game";
 
 import { errorJSON, errorMessage, successJSON } from './data/json.ts';
 
-const sql = neon(process.env.NEON_DATABASE_URL ?? "");
+const db = drizzle(neon(process.env.NEON_DATABASE_URL ?? ""));
 
-const db = drizzle(sql);
-
-interface GameRow extends BJGame.GameData {
-    id: number;
-}
+type GameRow = typeof games.$inferSelect;
 
 type RequestValue = string | number | boolean | null | RequestValue[] | { [key: string]: RequestValue };
 type RequestRecord = Record<string, RequestValue | undefined>;
 
 function isRecord(value: object): value is RequestRecord {
     return typeof value === "object" && value !== null;
-}
-
-function parseGameRow(data: object): GameRow | null {
-    if (!isRecord(data)) {return null;}
-
-    const id = Number(data.id);
-    const player_cards = Number(data.player_cards);
-    const dealer_cards = Number(data.dealer_cards);
-    const deck_seed = Number(data.deck_seed);
-    const bet_amount = Number(data.bet_amount);
-    const settled = Boolean(data.settled);
-
-    if (isNaN(id) || isNaN(player_cards) || isNaN(dealer_cards) || isNaN(deck_seed) || isNaN(bet_amount)) {
-        return null;
-    }
-
-    return {
-        id,
-        player_cards,
-        dealer_cards,
-        deck_seed,
-        bet_amount,
-        settled,
-    };
 }
 
 function genSeed() : number { // TODO: use better seed generation method
@@ -74,7 +46,7 @@ export default async function handler(request: Request): Promise<Response> {
         const signature : string = String(identity.signature || "").trim();
 
         const action : string = String(body.action || "").trim();
-        let roomId : number = Number(body.roomId || 0);
+        const roomId : number = Number(body.roomId || 0);
         const payload : RequestRecord = isRecord(body.payload) ? body.payload : {};
 
         if (isNaN(clientId) || !Number.isInteger(clientId) || clientId <= 0) {return errorJSON("Invalid clientId");}
@@ -93,7 +65,7 @@ export default async function handler(request: Request): Promise<Response> {
                 .then(rows => (rows.length > 0) ? rows[0].money : null);
         }
 
-        let money : number | null = await getMoney();
+        const money : number | null = await getMoney();
 
         if (action === "money") {
             return successJSON({ money });
@@ -102,15 +74,15 @@ export default async function handler(request: Request): Promise<Response> {
         const REFILL_AMOUNT : number = 1000; // amount to refill when action is "refill"
 
         if (action === "refill") {
-            if (money === null) {return errorJSON("Player not found");} // no row to credit
-            money += REFILL_AMOUNT;
-            await db.update(players)
-                .set({ money })
-                .where(eq(players.id, clientId));
-            return successJSON({ money });
+            const credited = await db.update(players)
+                .set({ money: sql`${players.money} + ${REFILL_AMOUNT}` })
+                .where(eq(players.id, clientId))
+                .returning({ money: players.money });
+            if (credited.length === 0) {return errorJSON("Player not found");} // no row to credit
+            return successJSON(credited[0]);
         }
 
-        // helper function to get game state
+        // helper function to get the hand named in the request
         async function getGame() {
 
             if (isNaN(roomId) || !Number.isInteger(roomId) || roomId <= 0) {
@@ -144,55 +116,44 @@ export default async function handler(request: Request): Promise<Response> {
                 }
             }
 
-            return new BJGame.Game(gameRow);
+            return gameRow;
         }
 
-        async function getGames() {
-
-            const rows = await db
-                .select()
-                .from(games)
-                .where(eq(games.player_id, clientId));
-            
-            if (rows.length < 1) {return null;}
-
-            return rows.map(row => parseGameRow(row)).filter((v): v is GameRow => Boolean(v));
-        }
-
-        async function settleGame(game: BJGame.Game) {
+        // Save a hand that has been played on, and pay for it if it is over. Both happen in one
+        // statement, and only if the hand is still as it was loaded, so it can never be paid twice.
+        // Returns the new balance, or null if the hand has changed.
+        async function saveGame(loaded: GameRow, game: BJGame.Game) : Promise<number | null> {
 
             const over : boolean = game.checkOver();
-            const status : string = game.checkWinner();
-            const settled : boolean = game.isSettled();
+            game.setSettled(over);
 
-            if (over && !settled) {
+            // a tie is a push: the bet is returned, so the balance does not move
+            const winnings = { player: loaded.bet_amount, dealer: -loaded.bet_amount, tie: 0 };
+            const change : number = over ? winnings[game.checkWinner()] : 0;
 
-                game.setSettled(true);
-                
-                const betAmount : number = game.getBetAmount();
-                if (money === null) {return errorJSON("Player not found");}
-
-                // a tie is a push: the bet is returned, so the balance does not move
-                if (status !== "tie") {
-                    money += status === "player" ? betAmount : -betAmount;
-                    await db.update(players)
-                        .set({ money })
-                        .where(eq(players.id, clientId));
-                }
-            }
-
-            await db
+            const saved = db.$with("saved").as(db
                 .update(games)
                 .set(game.getGameData())
-                .where(and(eq(games.id, roomId), eq(games.player_id, clientId)));
+                .where(and(
+                    eq(games.id, loaded.id),
+                    eq(games.settled, false),
+                    eq(games.player_cards, loaded.player_cards),
+                    eq(games.dealer_cards, loaded.dealer_cards),
+                ))
+                .returning({ id: games.id }));
+
+            const paid = await db.with(saved)
+                .update(players)
+                .set({ money: sql`${players.money} + ${change}` })
+                .where(and(eq(players.id, clientId), exists(db.select().from(saved))))
+                .returning({ money: players.money });
+
+            return paid.length > 0 ? paid[0].money : null;
         }
-        
-        function retJSON(game: BJGame.Game) {
 
-            if (isNaN(roomId) || !Number.isInteger(roomId) || roomId <= 0) {return errorJSON("Invalid roomId");}
-
+        function retJSON(id: number, game: BJGame.Game, money: number | null) {
             return successJSON({
-                id: roomId,
+                id,
                 money,
                 player_cards: game.getPlayerHand(),
                 dealer_cards: game.getDealerHand(),
@@ -205,91 +166,58 @@ export default async function handler(request: Request): Promise<Response> {
 
             const bet : number = Number(payload.bet_amount);
 
-            if (money === null || isNaN(bet) || bet < MIN_BET || bet > money) {return errorJSON("Invalid bet amount");}
+            if (isNaN(bet) || bet < MIN_BET) {return errorJSON("Invalid bet amount");}
 
-            // one hand at a time: an unfinished hand is never charged, so letting a player
-            // start another would let them walk away from a bad deal for free
-            const open = await db
+            const isOpen = and(eq(games.player_id, clientId), eq(games.settled, false));
+
+            // One hand at a time: an unfinished hand is never charged, so letting a player start
+            // another would let them walk away from a bad deal for free. Locking the player first
+            // makes a second start wait, and the insert then sees the hand the first one saved.
+            const [owner, inserted, open] = await db.batch([
+                db.select({ money: players.money }).from(players).where(eq(players.id, clientId)).for("update"),
+                db.execute<{ id: number }>(sql`
+                    insert into games (player_id, bet_amount, player_cards, dealer_cards, deck_seed, settled)
+                    select id, ${bet}, 2, 1, ${genSeed()}, false from ${players}
+                    where id = ${clientId} and money >= ${bet}
+                    and not exists (select 1 from ${games} where ${isOpen})
+                    returning *
+                `),
+                db.select().from(games).where(isOpen),
+            ]);
+
+            if (inserted.rows.length === 0) {
+                return open.length > 0 ? errorJSON("Finish your current hand first", 409) : errorJSON("Invalid bet amount");
+            }
+
+            return retJSON(open[0].id, new BJGame.Game(open[0]), owner[0].money);
+        }
+
+        if (action === "load") { // ACTION: LOAD GAME: the open hand, otherwise the newest
+
+            const rows = await db
                 .select()
                 .from(games)
-                .where(and(eq(games.player_id, clientId), eq(games.settled, false)))
-                .then(rows => rows.map(row => parseGameRow(row)).filter((v): v is GameRow => Boolean(v)));
-            if (open.some(row => !new BJGame.Game(row).checkOver())) {
-                return errorJSON("Finish your current hand first", 409);
-            }
+                .where(eq(games.player_id, clientId))
+                .orderBy(games.settled, desc(games.id))
+                .limit(1);
+            if (rows.length === 0) {return errorJSON("No games found for this player");}
 
-            const seed : number = genSeed();
-
-            const result = await db
-                .insert(games)
-                .values({
-                    player_id: clientId,
-                    bet_amount: bet,
-                    player_cards: 2,
-                    dealer_cards: 1,
-                    deck_seed: seed,
-                    settled: false,
-                })
-                .returning({
-                    id: games.id, 
-                    player_cards: games.player_cards, 
-                    dealer_cards: games.dealer_cards, 
-                    deck_seed: games.deck_seed,
-                    bet_amount: games.bet_amount,
-                    settled: games.settled,
-                });
-
-            const ret : GameRow = result[0];
-            roomId = ret.id; // update roomId to the actual ID from the database
-
-            const game : BJGame.Game = new BJGame.Game(ret);
-
-            return retJSON(game);
+            return retJSON(rows[0].id, new BJGame.Game(rows[0]), money);
         }
 
-        if (action === "load") { // ACTION: LOAD GAME
-            
-            const games = await getGames();
-            if (!games) {return errorJSON("No games found for this player");}
+        if (action === "hit" || action === "stand") { // ACTION: HIT OR STAND
 
-            const gameRow = games.reduce((prev, curr) => (curr.id > prev.id ? curr : prev), games[0]);
-            if (!gameRow) {return errorJSON("No games found for this player");}
-            
-            roomId = gameRow.id; // update roomId to the actual ID from the database
+            const loaded = await getGame();
+            if (loaded instanceof Response) {return loaded;}
 
-            const game : BJGame.Game = new BJGame.Game(gameRow);
+            const game : BJGame.Game = new BJGame.Game(loaded);
+            const played : boolean = action === "hit" ? game.playerHit() : game.playerStand();
+            if (!played) {return errorJSON(`Player ${action} failed`);}
+            if (money === null) {return errorJSON("Player not found");}
 
-            return retJSON(game);
-        }    
-        
-        if (action === "hit") { // ACTION: HIT
-
-            const result = await getGame();
-            if (result instanceof BJGame.Game) {
-                const game = result;
-                if (!game.playerHit()) {return errorJSON("Player hit failed");}
-
-                await settleGame(game);
-                return retJSON(game);
-            } else {
-                // If getGame returned an error response, it's already properly formatted
-                return result;
-            }
-        }
-
-        if (action === "stand") { // ACTION: STAND
-
-            const result = await getGame();
-            if (result instanceof BJGame.Game) {
-                const game = result;
-                if (!game.playerStand()) {return errorJSON("Player stand failed");}
-
-                await settleGame(game);
-                return retJSON(game);
-            } else {
-                // If getGame returned an error response, it's already properly formatted
-                return result;
-            }
+            const balance = await saveGame(loaded, game);
+            if (balance === null) {return errorJSON("The hand has changed", 409);}
+            return retJSON(loaded.id, game, balance);
         }
 
         return errorJSON(`blackjack-game-room: Invalid action ${action}`, 400);
