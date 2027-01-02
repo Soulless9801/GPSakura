@@ -160,7 +160,7 @@ describe("following", () => {
         }
 
         for (const [name, count] of Object.entries(seen)) {expect(count, name).toBeGreaterThan(1000);}
-    });
+    }, 30_000); // 2 s alone, but over the usual 5 s limit on a busy computer
 });
 
 describe("winning", () => {
