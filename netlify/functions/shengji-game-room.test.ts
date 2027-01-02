@@ -35,7 +35,8 @@ const fake = vi.hoisted(() => {
             sweep(key);
             if (!script.includes("INCR")) { // the conditional save
                 const [loaded, next] = args;
-                if ((kv.get(key) ?? "") !== loaded) {return Promise.resolve(0);}
+                const stored = kv.get(key) ?? "";
+                if (stored !== loaded && stored !== next) {return Promise.resolve(0);}
                 kv.set(key, next);
                 return Promise.resolve(1);
             }
@@ -51,19 +52,20 @@ const fake = vi.hoisted(() => {
             const value = kv.get(key) ?? null;
             return Promise.resolve(typeof value === "string" ? JSON.parse(value) : value);
         }),
-        del: (key: string) => {
-            kv.delete(key);
-            return Promise.resolve(1);
-        },
     };
 
     interface PresenceItem {
         clientId: string;
+        timestamp?: number;
         data?: { username?: string; team?: number };
     }
     const ably = {
         presence: [] as PresenceItem[],
         published: [] as { channel: string; event: string; data: Record<string, unknown> }[],
+        /** how many of the next publishes fail */
+        failures: 0,
+        /** runs once, after presence has been read and before the reader gets it */
+        afterPresence: null as (() => Promise<void>) | null,
     };
 
     return { clock, kv, expiry, redis, ably };
@@ -76,10 +78,22 @@ vi.mock("ably", () => ({
             channels = {
                 get: (name: string) => ({
                     publish: (event: string, data: Record<string, unknown>) => {
+                        if (fake.ably.failures > 0) {
+                            fake.ably.failures--;
+                            return Promise.reject(new Error("Ably is down"));
+                        }
                         fake.ably.published.push({ channel: name, event, data });
                         return Promise.resolve();
                     },
-                    presence: { get: () => Promise.resolve({ items: fake.ably.presence }) },
+                    presence: {
+                        get: async () => {
+                            const items = fake.ably.presence.map((item) => ({ timestamp: 0, ...item }));
+                            const meanwhile = fake.ably.afterPresence;
+                            fake.ably.afterPresence = null;
+                            await meanwhile?.();
+                            return { items };
+                        },
+                    },
                 }),
             };
         },
@@ -144,6 +158,15 @@ async function dealt(): Promise<void> {
     expect((await send("p0", "speed_draw")).status).toBe(200);
 }
 
+/** what the room holds right now, for changing or checking it directly */
+const KEY = `game:${ROOM}`;
+const stored = () => JSON.parse(String(fake.kv.get(KEY))) as { state?: GameState; revision?: number };
+
+function finishGame(): void {
+    const { state, ...rest } = stored();
+    fake.kv.set(KEY, JSON.stringify({ ...rest, state: { ...state, over: true } }));
+}
+
 const loadOne = fake.redis.get.getMockImplementation();
 
 beforeEach(() => {
@@ -155,6 +178,8 @@ beforeEach(() => {
     fake.expiry.clear();
     fake.ably.published.length = 0;
     fake.ably.presence = [];
+    fake.ably.failures = 0;
+    fake.ably.afterPresence = null;
 });
 
 describe("request validation", () => {
@@ -693,6 +718,41 @@ describe("pausing", () => {
         expect((await send("p0", "end")).status).toBe(200);
     });
 
+    it("notices a player who returns while `connection` is pausing the game", async () => {
+        await dealt();
+        fake.ably.presence = fake.ably.presence.slice(0, 3); // p3 drops out
+        fake.ably.afterPresence = async () => {
+            seat(); // and is back, seeing a game that is not paused yet
+            expect((await send("p3", "connection")).status).toBe(200);
+            expect((await savedState()).paused).toBe(false);
+        };
+        expect((await send("p0", "connection")).status).toBe(200);
+        expect((await savedState()).paused).toBe(false);
+    });
+
+    it("notices a pause saved while `connection` was finding nothing to change", async () => {
+        await dealt();
+        fake.ably.afterPresence = async () => {
+            const { state, ...rest } = stored();
+            fake.kv.set(KEY, JSON.stringify({ ...rest, state: { ...state, paused: true } }));
+        };
+        expect((await send("p0", "connection")).status).toBe(200);
+        expect((await savedState()).paused).toBe(false);
+    });
+
+    it("`connection` gives up with 409 when players keep coming and going", async () => {
+        await dealt();
+        const everyone = fake.ably.presence;
+        const flicker = async (): Promise<void> => {
+            fake.ably.presence = fake.ably.presence.length === 4 ? everyone.slice(0, 3) : everyone;
+            fake.ably.afterPresence = flicker;
+            return Promise.resolve();
+        };
+        fake.ably.presence = everyone.slice(0, 3);
+        fake.ably.afterPresence = flicker;
+        expect((await send("p0", "connection")).status).toBe(409);
+    });
+
     it("`connection` needs a game", async () => {
         expect((await send("p0", "connection")).json.error).toBe("Game not found");
     });
@@ -763,7 +823,7 @@ describe("two actions at once", () => {
         fake.clock.now += 5000;
         loadTogether(2);
         await Promise.all([raw("p0", "end"), raw("p1", "username", { username: "One" })]);
-        expect(fake.kv.has(`game:${ROOM}`)).toBe(false);
+        expect(stored()).toEqual({ revision: expect.any(Number) });
     });
 
     it("gives up with 409, saving and publishing nothing, when the game never stops changing", async () => {
@@ -785,13 +845,14 @@ describe("two actions at once", () => {
 });
 
 describe("ending the game", () => {
-    it("lets a player delete the room's game and tells everyone", async () => {
+    it("lets a player end the room's game, leaving only its next revision, and tells everyone", async () => {
         await startGame();
+        const { revision } = await savedState();
         fake.ably.published.length = 0;
         const res = await send("p1", "end");
         expect(res.json.msg).toBe("Game ended");
-        expect(fake.kv.has(`game:${ROOM}`)).toBe(false);
-        expect(fake.ably.published.at(-1)?.data.game).toBeNull();
+        expect(stored()).toEqual({ revision: revision + 1 });
+        expect(fake.ably.published.at(-1)?.data).toMatchObject({ game: null, revision: revision + 1 });
     });
 
     it("refuses anyone who is not seated", async () => {
@@ -803,6 +864,134 @@ describe("ending the game", () => {
 
     it("needs a game", async () => {
         expect((await send("p0", "end")).json.error).toBe("Game not found");
+    });
+
+    it("leaves a room that counts as having no game", async () => {
+        await startGame();
+        const { revision } = await savedState();
+        await send("p0", "end");
+        for (const action of ["hand", "draw", "connection", "end", "kitty", "play"]) {
+            expect((await send("p0", action)).json.error, action).toBe("Game not found");
+        }
+        expect((await send("p0", "state")).json).toEqual({ game: null, revision: revision + 1 });
+    });
+});
+
+describe("one game after another", () => {
+    it("every game has its own id, and the revision counts on through an ended and a finished game", async () => {
+        await startGame();
+        const first = await savedState();
+        await send("p0", "end");
+        await startGame();
+        const second = await savedState();
+        expect(second.revision).toBe(first.revision + 2);
+        finishGame();
+        await startGame();
+        const third = await savedState();
+        expect(third.revision).toBe(second.revision + 1);
+        expect(new Set([first.id, second.id, third.id]).size).toBe(3);
+        expect(first.id).not.toBe("");
+    });
+
+    /** Run `meanwhile` just after the next load of the game, before the loader gets to use it. */
+    function afterNextLoad(meanwhile: () => Promise<void>): void {
+        const load = fake.redis.get.getMockImplementation();
+        fake.redis.get.mockImplementationOnce(async (key) => {
+            const value = await load?.(key);
+            await meanwhile();
+            return value;
+        });
+    }
+
+    it.each(["end", "draw"])("a slow `%s` does not touch the game that replaced the one it was for", async (action) => {
+        await startGame();
+        afterNextLoad(async () => {
+            await send("p1", "end");
+            await startGame();
+        });
+        const late = await send("p0", action);
+        expect(late.status).toBe(409);
+        const state = await savedState();
+        expect(state.players).toEqual(PLAYERS);
+        expect(state.turn).toBe(0); // nobody has drawn
+    });
+
+    it("an action whose game has ended is refused", async () => {
+        await startGame();
+        afterNextLoad(async () => { await send("p1", "end"); });
+        expect((await send("p0", "draw")).status).toBe(409);
+    });
+
+    it("a slow `start` reports the game that was started meanwhile", async () => {
+        await startGame();
+        finishGame();
+        afterNextLoad(startGame);
+        const late = await send("p0", "start");
+        expect(late.status).toBe(400);
+        expect(late.json.error).toBe("Game already in progress");
+    });
+});
+
+describe("one player in two tabs", () => {
+    it("gets one seat, by the newest tab that has joined a team", async () => {
+        seat();
+        fake.ably.presence.push(
+            { clientId: "p0", timestamp: 1, data: { username: "Newer", team: 0 } },
+            { clientId: "p0", timestamp: 2, data: { username: "Spectating", team: -1 } },
+            { clientId: "p1", timestamp: -1, data: { username: "Older", team: 0 } },
+        );
+        expect((await send("p0", "start")).status).toBe(200);
+        const state = await savedState();
+        expect(state.players).toEqual(PLAYERS);
+        expect(state.info.get("p0")?.username).toBe("Newer");
+        expect(state.info.get("p1")?.username).toBe("P1");
+        for (const player of PLAYERS) {expect((await send(player, "draw")).status).toBe(200);}
+    });
+
+    it("counts once when the teams are checked", async () => {
+        fake.ably.presence = [
+            { clientId: "a", timestamp: 1, data: { team: 0 } },
+            { clientId: "a", timestamp: 2, data: { team: 1 } },
+        ];
+        expect((await send("a", "start")).json.error).toBe("Teams must be balanced");
+    });
+});
+
+describe("a saved action is reported as saved", () => {
+    it("publishes again after one failure", async () => {
+        await startGame();
+        fake.ably.published.length = 0;
+        fake.ably.failures = 1;
+        expect((await send("p0", "draw")).status).toBe(200);
+        expect(fake.ably.published).toHaveLength(1);
+    });
+
+    it("succeeds even if it cannot be published", async () => {
+        await startGame();
+        fake.ably.failures = 2;
+        const drawn = await send("p0", "draw");
+        expect(drawn.status).toBe(200);
+        expect(cardsOf(drawn)).toHaveLength(1);
+        fake.ably.failures = 2;
+        expect((await send("p0", "end")).status).toBe(200);
+    });
+
+    it("when the save is sent twice because its first reply was lost", async () => {
+        await startGame();
+        const save = fake.redis.eval.getMockImplementation();
+        if (!save) {throw new Error("no fake eval");}
+        fake.redis.eval.mockImplementation(async (script, keys, args) => {
+            if (!script.includes("INCR")) {await save(script, keys, args);}
+            return save(script, keys, args);
+        });
+        try {
+            const drawn = await send("p0", "draw");
+            expect(drawn.status).toBe(200);
+            expect(cardsOf(drawn)).toHaveLength(1);
+            expect((await send("p1", "end")).status).toBe(200);
+        } finally {
+            fake.redis.eval.mockImplementation(save);
+        }
     });
 });
 

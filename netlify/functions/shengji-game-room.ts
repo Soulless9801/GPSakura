@@ -13,7 +13,8 @@ import type * as SJCore from '../../src/shengji/core/entities.ts';
 
 import { errorJSON, successJSON } from './data/json.ts';
 import { parseJsonField, toCards, toPlay, toTrump, toUsername } from './data/guards.ts';
-import { serialize } from '../../src/utils/serial.ts';
+import { deserialize, serialize } from '../../src/utils/serial.ts';
+import { onePerPlayer } from '../../src/shengji/server/presence.ts';
 
 function getAbly() {
     return new Ably.Rest({ 
@@ -25,17 +26,12 @@ interface PublishData {
     [key: string]: string | number | boolean | object | null;
 }
 
-interface PresenceItem {
-    clientId: string;
-    data?: {
-        username?: string;
-        team?: number;
-    };
-}
-
-async function publish(channel: Ably.Channel, event: string, data: PublishData) {
+// Tell every page about a game that has just been saved. The save stands even if this fails twice,
+// so the caller must not see an error; the other pages catch up at the next update.
+async function publish(channel: Ably.Channel, data: PublishData) {
     //TODO: do something with timestamp
-    await channel.publish(event, { timestamp: Date.now(), ...data });
+    const send = async () => channel.publish("state_change", { timestamp: Date.now(), ...data });
+    await send().catch(send).catch(() => undefined);
 }
 
 let redisClient: Redis | null = null;
@@ -71,28 +67,45 @@ function speedDrawEnabled(): boolean {
     return process.env.NETLIFY_DEV === "true" || process.env.CONTEXT === "dev";
 }
 
-async function loadGame(redis: Redis, roomId: string) {
-    const res = await redis.get(GAME_KEY_PREFIX + roomId);
-    if (res === null) {return null;}
-    return typeof res === "string" ? res : JSON.stringify(res);
+// What a room holds once its game has ended: the next game counts on from this revision, so that
+// a page can tell every state of the new game from a late one of the old.
+interface EndedGame {
+    revision: number;
 }
 
-// how often to redo an action whose game was changed by someone else in the meantime
+interface Room {
+    stored: string | null; // exactly what is saved, null if the room never had a game
+    game: SJGame.Game | null;
+    revision?: number; // of the game, or of the one that ended
+}
+
+async function loadRoom(redis: Redis, roomId: string): Promise<Room> {
+    const res = await redis.get(GAME_KEY_PREFIX + roomId);
+    if (res === null) {return { stored: null, game: null };}
+    const stored = typeof res === "string" ? res : JSON.stringify(res);
+    const game = SJGame.Game.deserializeGame(stored);
+    return { stored, game, revision: game ? game.getState().revision : deserialize<Partial<EndedGame>>(stored).revision };
+}
+
+// how often to try an action whose game was changed by someone else in the meantime
 const SAVE_ATTEMPTS = 5;
 
-class SaveConflict extends Error {}
+/** The game has changed since it was loaded: load it and run the action again. */
+class TryAgain extends Error {}
 
-// Save over `loaded` (null: no game yet) only if that is still what is stored. Checking and saving
-// must be one step, or two actions at once could both pass the check and lose one.
-async function saveGame(redis: Redis, roomId: string, loaded: string | null, serGame: string) {
+// Save over `loaded` (null: nothing yet) only if that is still what is stored. Checking and saving
+// must be one step, or two actions at once could both pass the check and lose one. Finding `next`
+// itself there also counts as saved: the Redis client resends a request whose reply was lost.
+async function saveRoom(redis: Redis, roomId: string, loaded: string | null, next: string) {
     const saved = await redis.eval<[string, string], number>(`
-        if (redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then
+        local stored = redis.call('GET', KEYS[1]) or ''
+        if stored ~= ARGV[1] and stored ~= ARGV[2] then
             return 0
         end
         redis.call('SET', KEYS[1], ARGV[2])
         return 1
-    `, [GAME_KEY_PREFIX + roomId], [loaded ?? "", serGame]);
-    if (saved !== 1) {throw new SaveConflict();}
+    `, [GAME_KEY_PREFIX + roomId], [loaded ?? "", next]);
+    if (saved !== 1) {throw new TryAgain();}
 }
 
 // Netlify limits aggregate traffic per IP; these immediate, authenticated limits
@@ -106,18 +119,17 @@ const RATE_LIMIT_RULES: Record<string, [number, number]> = {
 interface ActionRequest {
     redis: Redis;
     channel: Ably.Channel;
+    room: Room;
     roomId: string;
     clientId: string;
     action: string;
     payload: PublishData;
 }
 
-// Load the game, carry out one action and save. Throws SaveConflict if the game was changed in
-// between; nothing has been saved or published then, so the whole action can be run again.
-async function runAction({ redis, channel, roomId, clientId, action, payload }: ActionRequest): Promise<Response> {
+// Carry out one action on the loaded game and save. Throws TryAgain if the game was changed in between.
+async function runAction({ redis, channel, room, roomId, clientId, action, payload }: ActionRequest): Promise<Response> {
 
-    const loaded = await loadGame(redis, roomId);
-    const currentGame = loaded === null ? null : SJGame.Game.deserializeGame(loaded);
+    const currentGame = room.game;
     const state = currentGame?.getState();
 
     const allowedWhenPaused = new Set(["state", "hand", "username", "connection", "end"]);
@@ -126,8 +138,14 @@ async function runAction({ redis, channel, roomId, clientId, action, payload }: 
 
     async function savePublish(game: SJGame.Game) {
         game.getState().revision++;
-        await saveGame(redis, roomId, loaded, game.serializeGame());
-        await publish(channel, "state_change", { game: serialize(game.getState()) });
+        await saveRoom(redis, roomId, room.stored, game.serializeGame());
+        await publish(channel, { game: serialize(game.getState()), revision: game.getState().revision });
+    }
+
+    // the id and revision let a page ignore a hand that arrives late
+    function handJSON(game: SJGame.Game) {
+        const { id, revision } = game.getState();
+        return successJSON({ hand: game.getHand(clientId), id, revision });
     }
 
     if (action === "connection") {
@@ -135,16 +153,18 @@ async function runAction({ redis, channel, roomId, clientId, action, payload }: 
         if (!(game instanceof SJGame.Game)) {return errorJSON("Game not found");}
 
         const presence = await channel.presence.get();
-        const items: PresenceItem[] = presence.items as PresenceItem[];
         const players = game.getState().players;
-        const missing = players.filter(player => !items.some(item => item.clientId === player));
+        const missing = players.filter(player => !presence.items.some(item => item.clientId === player));
 
         const paused = missing.length > 0;
         if (game.getState().paused !== paused) {
             game.setPaused(paused);
             await savePublish(game);
+            throw new TryAgain(); // somebody may have come or gone since presence was read
         }
 
+        // nothing to change, if this is still the game: saving it over itself checks that
+        await saveRoom(redis, roomId, room.stored, room.stored ?? "");
         return successJSON({});
     }
 
@@ -155,9 +175,9 @@ async function runAction({ redis, channel, roomId, clientId, action, payload }: 
         if ((exist instanceof SJGame.Game) && !exist.getState().over) {return errorJSON("Game already in progress");}
 
         const presence = await channel.presence.get();
-        const items: PresenceItem[] = presence.items as PresenceItem[];
-        const a = items.filter((p: { data?: { team?: number } }) => p.data?.team === 0);
-        const b = items.filter((p: { data?: { team?: number } }) => p.data?.team === 1);
+        const items = onePerPlayer(presence.items);
+        const a = items.filter(p => p.data?.team === 0);
+        const b = items.filter(p => p.data?.team === 1);
 
         if (a.length !== b.length) {return errorJSON("Teams must be balanced");}
 
@@ -177,6 +197,7 @@ async function runAction({ redis, channel, roomId, clientId, action, payload }: 
 
         const game : SJGame.Game = SJGame.baseGame();
         if (players.length > MAX_PLAYERS || !game.initializeGame(players, users)) {return errorJSON("Failed to initialize game");}
+        if (room.revision !== undefined) {game.getState().revision = room.revision;}
 
         await savePublish(game);
 
@@ -206,8 +227,7 @@ async function runAction({ redis, channel, roomId, clientId, action, payload }: 
 
         await savePublish(game);
 
-        const hand : SJCore.Hand | null = game.getHand(clientId);
-        return successJSON({ hand });
+        return handJSON(game);
     }
 
     if (action === "speed_draw") { // DEVELOPMENT ONLY: SPEED DRAW (FOR TESTING)
@@ -227,11 +247,8 @@ async function runAction({ redis, channel, roomId, clientId, action, payload }: 
 
     if (action === "state") {// ACTION: GET GAME STATE
 
-        const game = currentGame;
-
-        if (!(game instanceof SJGame.Game)) {return errorJSON("Game not found");}
-
-        return successJSON({ game: game.getState() });
+        if (room.revision === undefined) {return errorJSON("Game not found");}
+        return successJSON({ game: currentGame?.getState() ?? null, revision: room.revision });
     }
 
     if (action === "hand") { // ACTION: GET HAND
@@ -239,11 +256,9 @@ async function runAction({ redis, channel, roomId, clientId, action, payload }: 
         const game = currentGame;
         if (!(game instanceof SJGame.Game)) {return errorJSON("Game not found");}
 
-        const hand : SJCore.Hand | null = game.getHand(clientId);
+        if (!game.getHand(clientId)) {return errorJSON("Failed to get hand");}
 
-        if (!hand) {return errorJSON("Failed to get hand");}
-
-        return successJSON({ hand });
+        return handJSON(game);
     }
 
     if (action === "trump") { // ACTION: CALL TRUMP
@@ -283,8 +298,7 @@ async function runAction({ redis, channel, roomId, clientId, action, payload }: 
 
         await savePublish(game);
 
-        const hand : SJCore.Hand | null = game.getHand(clientId);
-        return successJSON({ hand });
+        return handJSON(game);
     }
 
     if (action === "play") { // ACTION: PLAY CARDS
@@ -297,8 +311,7 @@ async function runAction({ redis, channel, roomId, clientId, action, payload }: 
 
         await savePublish(game);
 
-        const hand : SJCore.Hand | null = game.getHand(clientId);
-        return successJSON({ hand });
+        return handJSON(game);
     }
 
     if (action === "throw") { // ACTION: THROW
@@ -311,8 +324,7 @@ async function runAction({ redis, channel, roomId, clientId, action, payload }: 
 
         await savePublish(game);
 
-        const hand : SJCore.Hand | null = game.getHand(clientId);
-        return successJSON({ hand });
+        return handJSON(game);
     }
 
     if (action === "end") { // ACTION: END GAME
@@ -325,9 +337,9 @@ async function runAction({ redis, channel, roomId, clientId, action, payload }: 
         const players = game.getState().players;
         if (!players.includes(clientId)) {return errorJSON("Only players can end the game");}
 
-        await redis.del(GAME_KEY_PREFIX + roomId);
-
-        await publish(channel, "state_change", { game: null });
+        const ended: EndedGame = { revision: game.getState().revision + 1 };
+        await saveRoom(redis, roomId, room.stored, serialize(ended));
+        await publish(channel, { game: null, ...ended });
 
         return successJSON({ msg: "Game ended" });
 
@@ -402,11 +414,17 @@ export default async function handler(request: Request): Promise<Response> {
 
         const channel: Ably.Channel = ably.channels.get(`room:${roomId}:shengji`);
 
+        let gameId: string | undefined;
         for (let attempt = 0; attempt < SAVE_ATTEMPTS; attempt++) {
+            const room = await loadRoom(redis, roomId);
+            const id = room.game?.getState().id;
+            // an action was meant for the game it first found; `start` checks the new one itself
+            if (attempt > 0 && id !== gameId && action !== "start") {return errorJSON("That game has ended", 409);}
+            gameId = id;
             try {
-                return await runAction({ redis, channel, roomId, clientId, action, payload });
+                return await runAction({ redis, channel, room, roomId, clientId, action, payload });
             } catch (error) {
-                if (!(error instanceof SaveConflict)) {throw error;}
+                if (!(error instanceof TryAgain)) {throw error;}
             }
         }
         return errorJSON("The game kept changing, please try again", 409);

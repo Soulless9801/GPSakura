@@ -27,6 +27,11 @@ const SJ = card("jokers", 1);
 const BJ = card("jokers", 2);
 
 describe("initializeGame", () => {
+    it("refuses to seat one player twice", () => {
+        const players = ["a", "b", "a", "c"];
+        expect(baseGame().initializeGame(players, players)).toBeNull();
+    });
+
     it("seats an even number of players from 2 to 8", () => {
         for (const n of [2, 4, 6, 8]) {
             const game = baseGame();
