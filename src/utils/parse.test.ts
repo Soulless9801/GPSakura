@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import RNG from "/src/entities/rng";
+
 import { parseMarkdown } from "./parse";
 
 const P = (inner: string): string => `<p class="textParserBlock">${inner}</p>`;
@@ -70,6 +72,40 @@ describe("parseMarkdown", () => {
         expect(parseMarkdown("**a** $x$ [l](https://e.com) *b*")).toBe(
             P('<strong>a</strong> \\(x\\) <a href="https://e.com" target="_blank" rel="noopener noreferrer">l</a> <em>b</em>'),
         );
+    });
+
+    describe("URLs, math and paragraphs do not reach into each other", () => {
+        const A = (url: string, label: string): string => `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+        const x = A("https://x.com/$1", "a");
+        const y = A("https://y.com/$2", "b");
+
+        it.each([
+            ["[q](https://a.com/$1$)", P(A("https://a.com/$1$", "q"))],
+            ["[a](https://x.com/$1) and [b](https://y.com/$2)", P(`${x} and ${y}`)],
+            ["[a](https://x.com/$1)\n\n[b](https://y.com/$2)", P(x) + P(y)],
+            ["[a](https://x.com/?q=$1$$2$$3$)", P(A("https://x.com/?q=$1$$2$$3$", "a"))],
+            ["cost $5, see [a](https://x.com/$1)", P(`cost $5, see ${x}`)],
+            ["costs $5 here\n\nand $6 there", P("costs $5 here") + P("and $6 there")],
+            ["a *b\n\nc* d", P("a *b") + P("c* d")],
+            ["__a\n\nb__", P("__a") + P("b__")],
+            ["$$a\n\nb$$", P("<div>\\[a\n\nb\\]</div>")],
+            ["[why $dp[i]$ works](https://a.com/dp)", P(A("https://a.com/dp", "why \\(dp[i]\\) works"))],
+            ["[why $dp[i]$ works](https://a.com/$$1$$)", P(A("https://a.com/$$1$$", "why \\(dp[i]\\) works"))],
+            ["$[a](https://b.com)$", P("\\([a](https://b.com)\\)")],
+            ["[a]($x$)", P("[a](\\(x\\))")],
+            ["[a](https://b.com\n\nnext (one)", P("[a](https://b.com") + P("next (one)")],
+        ])("%j", (input, expected) => {
+            expect(parseMarkdown(input)).toBe(expected);
+        });
+
+        it("never lets a placeholder through", () => {
+            const rng = new RNG(5);
+            const parts = ["$", "$$", "*", "**", "__", "[", "]", "(", ")", "](", "](https://a.com/", "\n", "\n\n", "a", "1", "<", "\uE0000\uE001"];
+            for (let i = 0; i < 20_000; i++) {
+                const input = Array.from({ length: rng.int(1, 14) }, () => rng.pick(parts)).join("");
+                expect(parseMarkdown(input), JSON.stringify(input)).not.toMatch(/[\uE000\uE001]/);
+            }
+        });
     });
 
     // The output is assigned to innerHTML by TextParser, so nothing the author types may
