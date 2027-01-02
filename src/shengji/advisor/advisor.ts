@@ -15,24 +15,17 @@
 
 import * as SJComp from "/src/shengji/core/comparison";
 
+import { ALL_CARDS, cardKey, totalPoints } from "/src/shengji/core/entities";
+
 import type { Advice, Candidate, Card, Move, Position, RuleHit, Trump } from "./types";
-import {
-    allCards,
-    cardKey,
-    distinctCounts,
-    legalMoves,
-    playInfo,
-    pointValue,
-    strengthOrder,
-    totalPoints,
-} from "./moves";
+import { distinctCounts, legalMoves, playInfo, strengthOrder } from "./moves";
 import { CONDITIONS, FEATURES, FOLLOW_RULES, LEAD_RULES, PARAMETERS } from "./playbook";
 import type { Ctx, Rule } from "./playbook";
 
 /** Cards that could still be in someone else's hand or the kitty. */
 export function unseenCounts(position: Position): Array<[Card, number]> {
     const remaining: Map<string, [Card, number]> = new Map<string, [Card, number]>();
-    for (const card of allCards()) {remaining.set(cardKey(card), [card, position.decks]);}
+    for (const card of ALL_CARDS) {remaining.set(cardKey(card), [card, position.decks]);}
 
     const accountedFor: Card[] = [
         ...position.hand,
@@ -102,18 +95,16 @@ function survivalProbability(
     const winnerIsOurs: boolean = (myPosition - winnerPos) % 2 === 0;
     if (pool <= 0) {return winnerIsOurs ? 1.0 : 0.0;}
 
-    let survive: number = 1.0;
-    for (let other = 0; other < numPlayers; other++) {
-        if (other <= myPosition) {continue;} // already acted this trick
-        if ((other - myPosition) % 2 === 0) {continue;} // partner, not a threat
-
-        let pBeat: number = 1.0 - Math.pow(Math.max(0.0, 1.0 - beaters / pool), cardsLeft);
-        if (!ledLineIsTrump) {
-            const pVoid: number = Math.pow(Math.max(0.0, 1.0 - linePool / pool), cardsLeft);
-            pBeat = 1.0 - (1.0 - pBeat) * (1.0 - 0.6 * pVoid);
-        }
-        survive *= 1.0 - pBeat;
+    // the chance that one opponent beats the winning play
+    let pBeat: number = 1.0 - Math.pow(Math.max(0.0, 1.0 - beaters / pool), cardsLeft);
+    if (!ledLineIsTrump) {
+        const pVoid: number = Math.pow(Math.max(0.0, 1.0 - linePool / pool), cardsLeft);
+        pBeat = 1.0 - (1.0 - pBeat) * (1.0 - 0.6 * pVoid);
     }
+
+    // every second player still to act is an opponent
+    let survive: number = 1.0;
+    for (let other = myPosition + 1; other < numPlayers; other += 2) {survive *= 1.0 - pBeat;}
 
     return winnerIsOurs ? survive : 1.0 - survive;
 }
@@ -215,17 +206,8 @@ export function analyse(position: Position): Advice {
     const currentWinner: number | null = winningPosition(position.trick, trump);
 
     const facts: Advice["facts"] = {
-        leading: isLead,
-        cardsLeft,
-        phase: early ? "early" : "late",
         potPoints: pot,
         winningPosition: currentWinner,
-        winningSide:
-            currentWinner === null
-                ? null
-                : (position.trick.length - currentWinner) % 2 === 0
-                  ? "partner"
-                  : "opponent",
         legalMoveCount: 0,
     };
 
@@ -286,7 +268,6 @@ export function analyse(position: Position): Advice {
             unseen,
             order,
             winProbability,
-            threshold: PARAMETERS.trump_commit_threshold,
             pot,
             trick: position.trick,
             myPosition,
@@ -301,7 +282,7 @@ export function analyse(position: Position): Advice {
             score,
             rules: hits,
             winProbability,
-            pointsAdded: move.reduce((sum, card) => sum + pointValue(card), 0),
+            pointsAdded: totalPoints(move),
             takesTrick: ctx.takesTrick,
         };
     });

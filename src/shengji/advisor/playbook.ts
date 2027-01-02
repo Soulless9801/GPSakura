@@ -16,8 +16,10 @@
 
 import * as SJComp from "/src/shengji/core/comparison";
 
+import { cardKey, totalPoints } from "/src/shengji/core/entities";
+
 import type { Card, Move, Trump } from "./types";
-import { cardKey, distinctCounts, playInfo, pointValue } from "./moves";
+import { playInfo } from "./moves";
 
 /** Everything the rules can talk about, computed once per candidate move. */
 export interface Ctx {
@@ -33,7 +35,6 @@ export interface Ctx {
     /** trump-aware strength rank per card, 0 = weakest */
     order: Map<string, number>;
     winProbability: number;
-    threshold: number;
     /** points already riding on this trick */
     pot: number;
     trick: Move[];
@@ -98,9 +99,9 @@ function isBoss(ctx: Ctx): boolean {
 /** How many side suits this play empties. */
 function createsVoid(ctx: Ctx): number {
     const left: Map<string, number> = new Map<string, number>();
-    for (const [card, n] of distinctCounts(ctx.hand)) {
+    for (const card of ctx.hand) {
         if (SJComp.isTrump(card, ctx.trump)) {continue;}
-        left.set(card.suit, (left.get(card.suit) || 0) + n);
+        left.set(card.suit, (left.get(card.suit) || 0) + 1);
     }
 
     const spent: Map<string, number> = new Map<string, number>();
@@ -121,15 +122,9 @@ export const FEATURES: Record<string, (ctx: Ctx) => number> = {
         const best: number = Math.max(...ctx.move.map((card) => ctx.order.get(cardKey(card)) || 0));
         return (best / 53.0) * 14.0;
     },
-    led_suit_length: (ctx) => {
-        const suit = ctx.move[0].suit;
-        let total: number = 0;
-        for (const [card, n] of distinctCounts(ctx.hand)) {if (card.suit === suit) {total += n;}}
-        return total;
-    },
-    points_in_move: (ctx) => ctx.move.reduce((sum, card) => sum + pointValue(card), 0),
-    pot_plus_move_points: (ctx) =>
-        ctx.pot + ctx.move.reduce((sum, card) => sum + pointValue(card), 0),
+    led_suit_length: (ctx) => ctx.hand.filter((card) => card.suit === ctx.move[0].suit).length,
+    points_in_move: (ctx) => totalPoints(ctx.move),
+    pot_plus_move_points: (ctx) => ctx.pot + totalPoints(ctx.move),
     move_cost: (ctx) => {
         const total: number = ctx.move.reduce(
             (sum, card) => sum + (ctx.order.get(cardKey(card)) || 0),
@@ -137,7 +132,7 @@ export const FEATURES: Record<string, (ctx: Ctx) => number> = {
         );
         return (total / Math.max(1, ctx.move.length) / 53.0) * 14.0;
     },
-    creates_void: (ctx) => createsVoid(ctx),
+    creates_void: createsVoid,
     breaks_pair: (ctx) => {
         let broken: number = 0;
         for (const card of ctx.move) {
@@ -156,7 +151,7 @@ export const CONDITIONS: Record<string, (ctx: Ctx) => boolean> = {
     is_late: (ctx) => !ctx.early,
     is_trump_line: (ctx) => ctx.move.every((card) => SJComp.isTrump(card, ctx.trump)),
     is_side_suit: (ctx) => !ctx.move.some((card) => SJComp.isTrump(card, ctx.trump)),
-    is_boss_card: (ctx) => isBoss(ctx),
+    is_boss_card: isBoss,
     partner_winning: (ctx) =>
         ctx.winningPosition !== null && (ctx.myPosition - ctx.winningPosition) % 2 === 0,
     opponent_winning: (ctx) =>
@@ -168,7 +163,7 @@ export const CONDITIONS: Record<string, (ctx: Ctx) => boolean> = {
         ctx.trick.length > 0 &&
         !SJComp.isTrump(ctx.trick[0][0], ctx.trump),
     pot_is_empty: (ctx) => ctx.pot <= 0,
-    win_probability_below_threshold: (ctx) => ctx.winProbability < ctx.threshold,
+    win_probability_below_threshold: (ctx) => ctx.winProbability < PARAMETERS.trump_commit_threshold,
 };
 
 // ---------------------------------------------------------------------------

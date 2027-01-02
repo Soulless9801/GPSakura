@@ -1,13 +1,8 @@
-import type * as CardModule from '/src/entities/card';
+import { SUITS } from '/src/entities/card';
+import type { Card, Rank, Suit } from '/src/entities/card';
 
-export type Suit = CardModule.Suit;
-export type Rank = CardModule.Rank;
-
-export type Card = CardModule.Card;
-
-export { validateCard, Deck } from '/src/entities/card';
-
-export type { DeckData } from '/src/entities/card';
+export { ALL_CARDS, Deck, SUITS, validateCard } from '/src/entities/card';
+export type { Card, DeckData, Rank, Suit } from '/src/entities/card';
 
 export interface Trump {
     suit: Suit | null;
@@ -25,6 +20,10 @@ export function pointValue(card: Card): number {
     return 0;
 }
 
+export function totalPoints(cards: readonly Card[]): number {
+    return cards.reduce((sum, card) => sum + pointValue(card), 0);
+}
+
 export interface Play {
     cards: Card[];
     suit: Suit | null; // optional suit for non-single, non-lead plays
@@ -36,13 +35,10 @@ export interface HandData {
 
 export class Hand {
     
-    private cards: Map<Suit, Map<Rank, number>>;
+    private cards = new Map(SUITS.map((suit) => [suit, new Map<Rank, number>()]));
 
-    constructor() {
-        this.cards = new Map<Suit, Map<Rank, number>>();
-        for (const suit of ["spades", "hearts", "diamonds", "clubs", "jokers"] as Suit[]) {
-            this.cards.set(suit, new Map<Rank, number>());
-        }
+    constructor(cards: readonly Card[] = []) {
+        for (const card of cards) {this.addCard(card);}
     }
 
     countCard(card: Card): number {

@@ -1,15 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { analyse } from "./advisor";
-import { cardKey, distinctCounts, strengthOrder } from "./moves";
 import type { Ctx } from "./playbook";
 import { CONDITIONS, FEATURES, FOLLOW_RULES, HARMFUL_RULES, LEAD_RULES, PARAMETERS } from "./playbook";
-import type { Card, Move, Rank, Suit, Trump } from "./types";
-
-const card = (suit: Suit, rank: number): Card => ({ suit, rank: rank as Rank });
-const H = (rank: number): Card => card("hearts", rank);
-const S = (rank: number): Card => card("spades", rank);
-const C = (rank: number): Card => card("clubs", rank);
+import { C, H, S, card } from "/src/test/shengji";
+import { distinctCounts, strengthOrder } from "./moves";
+import { cardKey } from "/src/shengji/core/entities";
+import type { Card, Move, Suit, Trump } from "./types";
 
 const TRUMP: Trump = { suit: "spades", rank: 2 };
 
@@ -24,7 +21,6 @@ function ctx(overrides: Partial<Ctx> & { move: Move }): Ctx {
         unseen: [],
         order: strengthOrder(TRUMP),
         winProbability: 0.5,
-        threshold: PARAMETERS.trump_commit_threshold,
         pot: 0,
         trick: [],
         myPosition: 0,
@@ -237,7 +233,7 @@ describe("rules through analyse()", () => {
     it("never overtakes a partner who already owns the trick", () => {
         // I am seat 2; seat 0 (my partner) led the ace and seat 1 played low
         const advice = analyse({ ...base, hand: [H(13), H(4)], trick: [[H(14)], [H(3)]] });
-        expect(advice.facts.winningSide).toBe("partner");
+        expect(advice.facts.winningPosition).toBe(0);
         expect(advice.candidates.find((c) => c.takesTrick)).toBeUndefined();
     });
 

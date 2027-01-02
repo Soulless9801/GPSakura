@@ -9,9 +9,8 @@ import { verify } from "./create-session";
 import type { Identity } from "../../src/utils/verify";
 
 import * as SJGame from '../../src/shengji/core/game.ts';
-import type * as SJCore from '../../src/shengji/core/entities.ts';
 
-import { errorJSON, successJSON } from './data/json.ts';
+import { errorJSON, errorMessage, successJSON } from './data/json.ts';
 import { parseJsonField, toCards, toPlay, toTrump, toUsername } from './data/guards.ts';
 import { deserialize, serialize } from '../../src/utils/serial.ts';
 import { onePerPlayer } from '../../src/shengji/server/presence.ts';
@@ -42,7 +41,12 @@ function getRedis() {
     return redisClient;
 }
 
-async function rateLimit(redis: Redis, key: string, limit: number, windowSeconds: number) {
+// Netlify limits aggregate traffic per IP; these immediate, authenticated limits
+// protect individual game actions. Read bursts occur during joins/state updates.
+const WINDOW_SECONDS = 1;
+const READS = new Set(["state", "hand", "kitty"]);
+
+async function rateLimit(redis: Redis, key: string, limit: number) {
     // Increment + expiry must be atomic: a failed separate EXPIRE could otherwise
     // leave a permanent lockout. Also repair legacy counters with a missing TTL.
     const count = await redis.eval<[number], number>(`
@@ -51,7 +55,7 @@ async function rateLimit(redis: Redis, key: string, limit: number, windowSeconds
             redis.call('EXPIRE', KEYS[1], ARGV[1])
         end
         return count
-    `, [key], [windowSeconds]);
+    `, [key], [WINDOW_SECONDS]);
     return count <= limit;
 }
 
@@ -108,15 +112,6 @@ async function saveRoom(redis: Redis, roomId: string, loaded: string | null, nex
     if (saved !== 1) {throw new TryAgain();}
 }
 
-// Netlify limits aggregate traffic per IP; these immediate, authenticated limits
-// protect individual game actions. Read bursts occur during joins/state updates.
-const RATE_LIMIT_RULES: Record<string, [number, number]> = {
-    default: [1, 1],
-    state: [5, 1],
-    hand: [5, 1],
-    kitty: [5, 1],
-};
-
 interface ActionRequest {
     redis: Redis;
     channel: Ably.Channel;
@@ -127,15 +122,16 @@ interface ActionRequest {
     payload: PublishData;
 }
 
+const ALLOWED_WHEN_PAUSED = new Set(["state", "hand", "username", "connection", "end"]);
+
 // Carry out one action on the loaded game and save. Throws TryAgain if the game was changed in between.
 async function runAction({ redis, channel, room, roomId, clientId, action, payload }: ActionRequest): Promise<Response> {
 
-    const currentGame = room.game;
-    const state = currentGame?.getState();
+    const { game } = room;
+    const state = game?.getState();
 
-    const allowedWhenPaused = new Set(["state", "hand", "username", "connection", "end"]);
     const isRestart = action === "start" && state?.over;
-    if (state?.paused && !allowedWhenPaused.has(action) && !isRestart) {return errorJSON("Game is paused", 423);}
+    if (state?.paused && !ALLOWED_WHEN_PAUSED.has(action) && !isRestart) {return errorJSON("Game is paused", 423);}
 
     // `dealt`: the players whose hands this action has changed
     async function savePublish(game: SJGame.Game, dealt: string[] = []) {
@@ -155,16 +151,45 @@ async function runAction({ redis, channel, room, roomId, clientId, action, paylo
         return successJSON({ hand: game.getHand(clientId), id, revision });
     }
 
-    if (action === "connection") {
-        const game = currentGame;
-        if (!(game instanceof SJGame.Game)) {return errorJSON("Game not found");}
+    if (action === "start") {
+
+        if (state && !state.over) {return errorJSON("Game already in progress");}
 
         const presence = await channel.presence.get();
-        const players = game.getState().players;
-        const missing = players.filter(player => !presence.items.some(item => item.clientId === player));
+        const items = onePerPlayer(presence.items);
+        const a = items.filter(p => p.data?.team === 0);
+        const b = items.filter(p => p.data?.team === 1);
 
-        const paused = missing.length > 0;
-        if (game.getState().paused !== paused) {
+        if (a.length !== b.length) {return errorJSON("Teams must be balanced");}
+
+        const seats = a.flatMap((player, i) => [player, b[i]]);
+        const next = seats.length <= MAX_PLAYERS && SJGame.newGame(
+            seats.map(seat => seat.clientId),
+            seats.map(seat => toUsername(seat.data?.username) ?? "unknown"),
+        );
+        if (!next) {return errorJSON("Failed to initialize game");}
+        if (room.revision !== undefined) {next.getState().revision = room.revision;}
+
+        await savePublish(next);
+
+        return successJSON({});
+    }
+
+    if (action === "state") {
+        if (room.revision === undefined) {return errorJSON("Game not found");}
+        return successJSON({ game: state ?? null, revision: room.revision });
+    }
+
+    if (action === "speed" && !speedDrawEnabled()) {return errorJSON("Speed draw is only available in development", 403);}
+
+    // every other action needs a game
+    if (!game || !state) {return errorJSON("Game not found");}
+
+    if (action === "connection") {
+        const presence = await channel.presence.get();
+        const paused = state.players.some(player => !presence.items.some(item => item.clientId === player));
+
+        if (state.paused !== paused) {
             game.setPaused(paused);
             await savePublish(game);
             throw new TryAgain(); // somebody may have come or gone since presence was read
@@ -175,196 +200,74 @@ async function runAction({ redis, channel, room, roomId, clientId, action, paylo
         return successJSON({});
     }
 
-    if (action === "start") { // ACTION: START GAME
-        
-        const exist = currentGame;
-
-        if ((exist instanceof SJGame.Game) && !exist.getState().over) {return errorJSON("Game already in progress");}
-
-        const presence = await channel.presence.get();
-        const items = onePerPlayer(presence.items);
-        const a = items.filter(p => p.data?.team === 0);
-        const b = items.filter(p => p.data?.team === 1);
-
-        if (a.length !== b.length) {return errorJSON("Teams must be balanced");}
-
-        const players : string[] = [];
-        const users : string[] = [];
-
-        for (let i = 0; i < Math.max(a.length, b.length); i++) {
-            if (i < a.length) {
-                players.push(a[i].clientId); 
-                users.push(toUsername(a[i].data?.username) ?? "unknown");
-            }
-            if (i < b.length) {
-                players.push(b[i].clientId); 
-                users.push(toUsername(b[i].data?.username) ?? "unknown");
-            }
-        }
-
-        const game : SJGame.Game = SJGame.baseGame();
-        if (players.length > MAX_PLAYERS || !game.initializeGame(players, users)) {return errorJSON("Failed to initialize game");}
-        if (room.revision !== undefined) {game.getState().revision = room.revision;}
-
-        await savePublish(game);
-
-        return successJSON({});
-    }
-
-    if (action === "username") { // ACTION: UPDATE USERNAME
-
-        const username : string | null = toUsername(payload.username);
+    if (action === "username") {
+        const username = toUsername(payload.username);
         if (!username) {return errorJSON("Missing username");}
-
-        const game = currentGame;
-
-        if (!(game instanceof SJGame.Game) || !game.changeUsername(clientId, username)) {return errorJSON("No game found");}
+        if (!game.changeUsername(clientId, username)) {return errorJSON("No game found");}
 
         await savePublish(game);
-
         return successJSON({});
     }
 
-    if (action === "draw") { // ACTION: DRAW CARD
-
-        const game = currentGame;
-        if (!(game instanceof SJGame.Game)) {return errorJSON("Game not found");}
-        
+    if (action === "draw") {
         if (!game.drawCard(clientId)) {return errorJSON("Failed to draw card");}
 
         await savePublish(game, [clientId]);
-
         return handJSON(game);
     }
 
-    if (action === "speed_draw") { // DEVELOPMENT ONLY: SPEED DRAW (FOR TESTING)
+    if (action === "speed") { // DEVELOPMENT ONLY: deal every card at once
+        if (!state.players.includes(clientId)) {return errorJSON("Only players can speed draw", 403);}
+        if (!game.speedDraw()) {return errorJSON("Speed draw failed");}
 
-        if (!speedDrawEnabled()) {return errorJSON("Speed draw is only available in development", 403);}
-
-        const game = currentGame;
-        if (!(game instanceof SJGame.Game)) {return errorJSON("Game not found");}
-        if (!game.getState().players.includes(clientId)) {return errorJSON("Only players can speed draw", 403);}
-        
-        if (!game.speedDraw()) {return errorJSON("Failed to speed draw");}
-
-        await savePublish(game, game.getState().players);
-
-        return successJSON({});
+        await savePublish(game, state.players);
+        return successJSON({ msg: "Speed draw executed" });
     }
 
-    if (action === "state") {// ACTION: GET GAME STATE
-
-        if (room.revision === undefined) {return errorJSON("Game not found");}
-        return successJSON({ game: currentGame?.getState() ?? null, revision: room.revision });
-    }
-
-    if (action === "hand") { // ACTION: GET HAND
-
-        const game = currentGame;
-        if (!(game instanceof SJGame.Game)) {return errorJSON("Game not found");}
-
+    if (action === "hand") {
         if (!game.getHand(clientId)) {return errorJSON("Failed to get hand");}
-
         return handJSON(game);
     }
 
-    if (action === "trump") { // ACTION: CALL TRUMP
-        
-        const game = currentGame;
-        if (!(game instanceof SJGame.Game)) {return errorJSON("Game not found");}
-
-        const trump : SJCore.Trump | null = toTrump(parseJsonField(payload.trump));
+    if (action === "trump") {
+        const trump = toTrump(parseJsonField(payload.trump));
         if (!trump || !game.callTrump(clientId, trump)) {return errorJSON("Invalid trump call");}
 
         await savePublish(game);
-
         return successJSON({});
     }
 
     if (action === "kitty") {
-
-        const game = currentGame;
-        if (!(game instanceof SJGame.Game)) {return errorJSON("Game not found");}
-
-        const res : SJCore.Card[] | null = game.getKitty(clientId);
-
-        if (!res) {return errorJSON("Not the dealer");}
-        return successJSON({ kitty: res });
+        const kitty = game.getKitty(clientId);
+        return kitty ? successJSON({ kitty }) : errorJSON("Not the dealer");
     }
 
     if (action === "exchange") {
-
-        const game = currentGame;
-        if (!(game instanceof SJGame.Game)) {return errorJSON("Game not found");}
-
-        const give : SJCore.Card[] | null = toCards(parseJsonField(payload.give));
-        const receive : SJCore.Card[] | null = toCards(parseJsonField(payload.receive));
-        if (!give || !receive) {return errorJSON("Failed to exchange Kitty");}
-
-        if (!game.exchangeKitty(clientId, give, receive)) {return errorJSON("Failed to exchange Kitty");}
+        const give = toCards(parseJsonField(payload.give));
+        const receive = toCards(parseJsonField(payload.receive));
+        if (!give || !receive || !game.exchangeKitty(clientId, give, receive)) {return errorJSON("Failed to exchange Kitty");}
 
         await savePublish(game, [clientId]);
-
         return handJSON(game);
     }
 
-    if (action === "play") { // ACTION: PLAY CARDS
-
-        const game = currentGame;
-        if (!(game instanceof SJGame.Game)) {return errorJSON("Game not found");}
-
-        const play : SJCore.Play | null = toPlay(parseJsonField(payload.play));
-        if (!play || !game.tryPlay(clientId, play)) {return errorJSON("Invalid play");}
+    if (action === "play" || action === "throw") {
+        const play = toPlay(parseJsonField(payload.play));
+        const accepted = play && (action === "play" ? game.tryPlay(clientId, play) : game.tryThrow(clientId, play));
+        if (!accepted) {return errorJSON(`Invalid ${action}`);}
 
         await savePublish(game, [clientId]);
-
         return handJSON(game);
     }
 
-    if (action === "throw") { // ACTION: THROW
+    if (action === "end") {
+        if (!state.players.includes(clientId)) {return errorJSON("Only players can end the game");}
 
-        const game = currentGame;
-        if (!(game instanceof SJGame.Game)) {return errorJSON("Game not found");}
-        
-        const play : SJCore.Play | null = toPlay(parseJsonField(payload.play));
-        if (!play || !game.tryThrow(clientId, play)) {return errorJSON("Invalid throw");}
-
-        await savePublish(game, [clientId]);
-
-        return handJSON(game);
-    }
-
-    if (action === "end") { // ACTION: END GAME
-
-        // return errorJSON("Ending game is disabled", 403);
-
-        const game = currentGame;
-        if (!(game instanceof SJGame.Game)) {return errorJSON("Game not found");}
-
-        const players = game.getState().players;
-        if (!players.includes(clientId)) {return errorJSON("Only players can end the game");}
-
-        const ended: EndedGame = { revision: game.getState().revision + 1 };
+        const ended: EndedGame = { revision: state.revision + 1 };
         await saveRoom(redis, roomId, room.stored, serialize(ended));
         await publish(channel, { game: null, ...ended });
 
         return successJSON({ msg: "Game ended" });
-
-    }
-
-    if (action === "speed") { // DEVELOPMENT ONLY: SPEED DRAW (FOR TESTING)
-
-        if (!speedDrawEnabled()) {return errorJSON("Speed draw is only available in development", 403);}
-
-        const game = currentGame;
-        if (!(game instanceof SJGame.Game)) {return errorJSON("Game not found");}
-        if (!game.getState().players.includes(clientId)) {return errorJSON("Only players can speed draw", 403);}
-
-        if (!game.speedDraw()) {return errorJSON("Speed draw failed");}
-
-        await savePublish(game, game.getState().players);
-
-        return successJSON({ msg: "Speed draw executed" });
     }
 
     return errorJSON(`shengji-game-room: Invalid action`, 400);
@@ -397,23 +300,16 @@ export default async function handler(request: Request): Promise<Response> {
         const payload : PublishData = typeof body.payload === "object" && body.payload !== null ? body.payload : {};
 
         if (!clientId) {return errorJSON("Invalid clientId");}
-        if (!roomId) {return errorJSON("Invalid roomId");}
-
-        const roomSpecific = new Set(["connection"]);
-
-        const rule : [number, number] = Object.hasOwn(RATE_LIMIT_RULES, action) ? RATE_LIMIT_RULES[action] : RATE_LIMIT_RULES.default;
-        const [limit, windowSeconds] = rule;
 
         // authenticate first: the limiter is keyed by client id, so an unsigned request must not
         // be able to spend another player's allowance
         if (!signature || !verify(clientId, signature)) {return errorJSON("Invalid signature");}
 
-        // rate limit check
-        const key : string = `rl:${roomId}:${roomSpecific.has(action) ? "global" : clientId}:${action}`;
-        const isAllowed : boolean = await rateLimit(redis, key, limit, windowSeconds);
-        if (!isAllowed) {
+        // one allowance per player, except that a whole room shares its connection updates
+        const key = `rl:${roomId}:${action === "connection" ? "global" : clientId}:${action}`;
+        if (!await rateLimit(redis, key, READS.has(action) ? 5 : 1)) {
             const response = errorJSON("Rate limit exceeded", 429);
-            response.headers.set('Retry-After', String(windowSeconds));
+            response.headers.set('Retry-After', String(WINDOW_SECONDS));
             return response;
         }
 
@@ -437,8 +333,6 @@ export default async function handler(request: Request): Promise<Response> {
         return errorJSON("The game kept changing, please try again", 409);
 
     } catch (error) {
-        // catch and return any errors
-        const message = error instanceof Error ? error.message : String(error);
-        return errorJSON(`shengji-game-room: Internal server error ${message}`, 500);
+        return errorJSON(`shengji-game-room: Internal server error ${errorMessage(error)}`, 500);
     }
 }

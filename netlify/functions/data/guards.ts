@@ -2,9 +2,8 @@
 // request body; everything is checked here so malformed input is rejected as a client error
 // instead of reaching the game engine (or throwing inside it).
 
+import { SUITS, validateCard } from '../../../src/shengji/core/entities.ts';
 import type { Card, Play, Rank, Suit, Trump } from '../../../src/shengji/core/entities.ts';
-
-const SUITS: readonly string[] = ["spades", "hearts", "diamonds", "clubs", "jokers"];
 
 // the largest hand is 25 cards and a play cannot exceed it; a little headroom keeps the bound
 // independent of the table size
@@ -26,13 +25,17 @@ export function parseJsonField(raw: unknown): unknown {
     }
 }
 
+function isSuit(value: unknown): value is Suit {
+    return (SUITS as unknown[]).includes(value);
+}
+
 export function toCard(value: unknown): Card | null {
     if (!isObject(value)) {return null;}
     const { suit, rank } = value;
-    if (typeof suit !== "string" || !SUITS.includes(suit)) {return null;}
+    if (!isSuit(suit)) {return null;}
     if (typeof rank !== "number" || !Number.isInteger(rank)) {return null;}
-    if (suit === "jokers" ? rank < 1 || rank > 2 : rank < 2 || rank > 14) {return null;}
-    return { suit: suit as Suit, rank: rank as Rank };
+    const card: Card = { suit, rank: rank as Rank };
+    return validateCard(card) ? card : null;
 }
 
 export function toCards(value: unknown): Card[] | null {
@@ -57,9 +60,9 @@ export function toPlay(value: unknown): Play | null {
 export function toTrump(value: unknown): Trump | null {
     if (!isObject(value)) {return null;}
     const { suit, rank } = value;
-    if (typeof suit !== "string" || !SUITS.includes(suit)) {return null;}
+    if (!isSuit(suit)) {return null;}
     if (typeof rank !== "number" || !Number.isInteger(rank) || rank < 1 || rank > 14) {return null;}
-    return { suit: suit as Suit, rank: rank as Rank };
+    return { suit, rank: rank as Rank };
 }
 
 // trims and caps a display name; `null` when there is nothing usable

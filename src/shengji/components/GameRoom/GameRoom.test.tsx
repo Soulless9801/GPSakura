@@ -3,12 +3,13 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameRequest } from "/src/services/request";
+import { Hand } from "/src/shengji/core/entities";
 import type { Card } from "/src/shengji/core/entities";
 import type { GameState } from "/src/shengji/core/game";
 import type { PresenceData } from "/src/shengji/server/presence";
 import type { Identity } from "/src/utils/verify";
 import { serialize } from "/src/utils/serial";
-import { buildHand, card, craft } from "/src/test/shengji";
+import { card, craft } from "/src/test/shengji";
 import * as advisor from "/src/shengji/advisor/advisor";
 
 interface Entry {
@@ -60,7 +61,7 @@ const entry = (clientId: string, team: number, pickedAt = 0, username = clientId
 const present = (ids: string[]): Entry[] => ids.map((clientId, index) => entry(clientId, index % 2));
 
 const stateReply = (game: GameState | null, revision = game?.revision ?? 0): string => serialize({ game, revision });
-const handReply = (cards: Card[], revision = 1, id = "g1"): string => serialize({ hand: buildHand(cards), id, revision });
+const handReply = (cards: Card[], revision = 1, id = "g1"): string => serialize({ hand: new Hand(cards), id, revision });
 
 async function emitUpdate(game: GameState | null, revision: number): Promise<void> {
     await act(async () => {
@@ -342,7 +343,7 @@ describe("before and after a game", () => {
         await mount();
         expect(button("Start Game")).toBeNull();
         await emitState(over());
-        expect(screen.getByRole("status").textContent).toContain("Winners: p1, p3");
+        expect(screen.getByRole("status").textContent).toContain("Winners: P1, P3");
         expect(button("Play Cards")).toBeNull();
         await press("Start Game");
         expect(requests("start")).toBe(1);

@@ -5,14 +5,12 @@ import * as SJComp from "/src/shengji/core/comparison";
 import RNG from "/src/entities/rng";
 
 import { analyse, unseenCounts, winningPosition } from "./advisor";
-import { legalMoves, moveKey, playInfo, toHand } from "./moves";
+import { C, H, S } from "/src/test/shengji";
+import { legalMoves, moveKey, playInfo } from "./moves";
+import { Hand } from "/src/shengji/core/entities";
 import type { Card, Move, Position, Trump } from "./types";
 
 const TRUMP: Trump = { suit: "spades", rank: 2 };
-
-const H = (rank: number): Card => ({ suit: "hearts", rank: rank as Card["rank"] });
-const S = (rank: number): Card => ({ suit: "spades", rank: rank as Card["rank"] });
-const C = (rank: number): Card => ({ suit: "clubs", rank: rank as Card["rank"] });
 
 function position(over: Partial<Position>): Position {
     return {
@@ -66,7 +64,7 @@ describe("legal move generation", () => {
     it("never produces a play the engine calls illegal", () => {
         const hand: Card[] = [H(5), H(6), H(6), H(9), C(14), C(3), S(4)];
         const lead: Move = [H(12), H(12)];
-        const ihand = SJComp.handToInfo(toHand(hand), TRUMP);
+        const ihand = SJComp.handToInfo(new Hand(hand), TRUMP);
         const ilead = playInfo(lead, TRUMP);
 
         const moves = legalMoves(hand, lead, TRUMP);
@@ -116,7 +114,7 @@ describe("advice", () => {
         );
 
         expect(advice.problems).toEqual([]);
-        expect(advice.facts.winningSide).toBe("partner");
+        expect(advice.facts.winningPosition).toBe(0);
         expect(advice.candidates[0].move.map((c) => c.rank)).toEqual([13]);
         expect(advice.candidates[0].rules.map((r) => r.id)).toContain(
             "feed-points-to-a-winning-partner",
@@ -132,7 +130,7 @@ describe("advice", () => {
             }),
         );
 
-        expect(advice.facts.winningSide).toBe("opponent");
+        expect(advice.facts.winningPosition).toBe(0);
         expect(advice.candidates[0].move[0].rank).not.toBe(13);
 
         // the rule scales by points in the move, so it only bites on the King — and it
@@ -247,22 +245,23 @@ describe("position validation", () => {
 });
 
 describe("facts", () => {
-    it("reports the phase from the number of cards left", () => {
-        const early = analyse(position({ hand: Array.from({ length: 13 }, (_, i) => H(i + 2)) }));
-        const late = analyse(position({ hand: Array.from({ length: 12 }, (_, i) => H(i + 2)) }));
-        expect(early.facts.phase).toBe("early");
-        expect(late.facts.phase).toBe("late");
+    it("tells the phase from the number of cards left", () => {
+        const rules = (cards: number): string[] =>
+            analyse(position({ hand: Array.from({ length: cards }, (_, i) => H(i + 2)) })).candidates.flatMap((c) => c.rules.map((r) => r.id));
+        expect(rules(13)).toContain("lead-high-early-cheap-late");
+        expect(rules(13)).not.toContain("lead-cheap-late");
+        expect(rules(12)).toContain("lead-cheap-late");
+        expect(rules(12)).not.toContain("lead-high-early-cheap-late");
     });
 
     it("counts the points already in the pot", () => {
         const advice = analyse(position({ hand: [H(3), H(4)], trick: [[H(5)], [H(10)], [H(13)]] }));
         expect(advice.facts.potPoints).toBe(25);
-        expect(advice.facts.leading).toBe(false);
     });
 
-    it("says the player is leading when the trick is empty", () => {
+    it("has nobody winning an empty trick", () => {
         const advice = analyse(position({ hand: [H(3)] }));
-        expect(advice.facts).toMatchObject({ leading: true, winningPosition: null, winningSide: null });
+        expect(advice.facts).toMatchObject({ winningPosition: null });
     });
 
     it("identifies the trick winner including ruffs and later plays", () => {
@@ -306,7 +305,7 @@ describe("candidate properties", () => {
             if (advice.problems.length) {continue;}
             analysed++;
 
-            const ihand = SJComp.handToInfo(toHand(pos.hand), pos.trump);
+            const ihand = SJComp.handToInfo(new Hand(pos.hand), pos.trump);
             const lead = pos.trick.length ? pos.trick[0] : null;
             for (const cand of advice.candidates) {
                 if (lead) {
@@ -314,10 +313,8 @@ describe("candidate properties", () => {
                     expect(SJComp.isPlayValid(playInfo(cand.move, pos.trump), playInfo(lead, pos.trump), ihand, pos.trump)).toBe(true);
                 }
                 expect(Number.isFinite(cand.score)).toBe(true);
-                if (cand.winProbability !== null) {
-                    expect(cand.winProbability).toBeGreaterThanOrEqual(0);
-                    expect(cand.winProbability).toBeLessThanOrEqual(1);
-                }
+                expect(cand.winProbability).toBeGreaterThanOrEqual(0);
+                expect(cand.winProbability).toBeLessThanOrEqual(1);
                 expect(cand.pointsAdded).toBe(cand.move.reduce((n, c) => n + (c.rank === 5 ? 5 : c.rank === 10 || c.rank === 13 ? 10 : 0), 0));
             }
             expect(advice.candidates).toHaveLength(advice.facts.legalMoveCount);
@@ -337,9 +334,9 @@ describe("candidate properties", () => {
         expect(pos).toEqual(snapshot);
     });
 
-    it("the winning side is 'partner' or 'opponent' once someone has played", () => {
+    it("says which play is winning", () => {
         const advice = analyse(position({ hand: [H(3)], trick: [[H(9)], [H(10)]] }));
-        expect(["partner", "opponent"]).toContain(advice.facts.winningSide);
+        expect(advice.facts.winningPosition).toBe(1);
     });
 
     it("says the trick closes in the player's favour with probability 1", () => {
@@ -350,7 +347,7 @@ describe("candidate properties", () => {
 
     it("says it closes against the player with probability 0 when an opponent wins and cannot be beaten", () => {
         const advice = analyse(position({ hand: [H(3), H(4)], trick: [[H(14)], [H(5)], [H(6)]] }));
-        expect(advice.facts.winningSide).toBe("opponent");
+        expect(advice.facts.winningPosition).toBe(0);
         for (const cand of advice.candidates) {expect(cand.winProbability).toBe(0);}
     });
 });

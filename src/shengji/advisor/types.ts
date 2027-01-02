@@ -1,9 +1,6 @@
-import type * as SJCore from "/src/shengji/core/entities";
+import type { Card, Trump } from "/src/shengji/core/entities";
 
-export type Card = SJCore.Card;
-export type Suit = SJCore.Suit;
-export type Rank = SJCore.Rank;
-export type Trump = SJCore.Trump;
+export type { Card, Rank, Suit, Trump } from "/src/shengji/core/entities";
 
 /** A play: one or more cards put down together. */
 export type Move = Card[];
@@ -46,7 +43,7 @@ export interface Candidate {
     score: number;
     rules: RuleHit[];
     /** chance your side still holds the trick after everyone behind you has played */
-    winProbability: number | null;
+    winProbability: number;
     /** points this play puts into the trick */
     pointsAdded: number;
     takesTrick: boolean;
@@ -56,13 +53,9 @@ export interface Advice {
     candidates: Candidate[];
     /** position facts worth showing back to the player */
     facts: {
-        leading: boolean;
-        cardsLeft: number;
-        phase: "early" | "late";
         potPoints: number;
         /** index into `trick` of the play currently winning, or null when you lead */
         winningPosition: number | null;
-        winningSide: "you" | "partner" | "opponent" | null;
         /** legal plays that were compared; on a large hand, not every legal play is */
         legalMoveCount: number;
     };

@@ -5,20 +5,21 @@
 import { vi } from "vitest";
 
 import RNG from "/src/entities/rng";
-import { Deck, Hand } from "/src/shengji/core/entities";
+import { Deck, Hand, cardKey } from "/src/shengji/core/entities";
 import type { Card, Rank, Suit } from "/src/shengji/core/entities";
-import { Game, baseGame } from "/src/shengji/core/game";
+import { Game, newGame } from "/src/shengji/core/game";
 import type { GameState } from "/src/shengji/core/game";
 import { handToCards } from "/src/shengji/core/convert";
-import { legalMoves } from "/src/shengji/advisor/moves";
+import { legalMoves, moveKey } from "/src/shengji/advisor/moves";
 
 export const card = (suit: Suit, rank: number): Card => ({ suit, rank: rank as Rank });
 
-export function buildHand(cards: readonly Card[]): Hand {
-    const hand = new Hand();
-    for (const c of cards) {hand.addCard(c);}
-    return hand;
-}
+export const S = (rank: number): Card => card("spades", rank);
+export const H = (rank: number): Card => card("hearts", rank);
+export const D = (rank: number): Card => card("diamonds", rank);
+export const C = (rank: number): Card => card("clubs", rank);
+export const SJ: Card = card("jokers", 1);
+export const BJ: Card = card("jokers", 2);
 
 export function playerNames(count: number): string[] {
     return Array.from({ length: count }, (_, i) => `p${String(i)}`);
@@ -38,9 +39,9 @@ export interface Table {
 
 /** A freshly initialised game with everyone seated and nothing drawn. */
 export function newTable(count = 4, decks?: number): Table {
-    const game = baseGame();
     const players = playerNames(count);
-    game.initializeGame(players, players.map((p) => p.toUpperCase()), decks);
+    const game = newGame(players, players.map((p) => p.toUpperCase()), decks);
+    if (!game) {throw new Error(`no game for ${String(count)} players`);}
     return { game, players, state: game.getState() };
 }
 
@@ -61,13 +62,10 @@ export function craft(options: {
     kitty?: Card[];
     overrides?: Partial<GameState>;
 }): Table {
-    const base = baseGame();
-    const players = playerNames(options.players ?? 4);
-    base.initializeGame(players, players);
-    const state = base.getState();
+    const { players, state } = newTable(options.players);
     Object.assign(state, { draw: false, exchangingKitty: false, trump: { suit: "spades", rank: 2 } }, options.overrides);
 
-    const hands = new Map<string, Hand>(players.map((p) => [p, buildHand(options.hands[p] ?? [])]));
+    const hands = new Map<string, Hand>(players.map((p) => [p, new Hand(options.hands[p])]));
     const game = new Game(state, hands, new Deck(0, 1), options.kitty ?? []);
     return { game, players, state };
 }
@@ -121,10 +119,22 @@ export function cardsHeld(table: Table): Card[] {
     });
 }
 
-export const cardKey = (c: Card): string => `${c.suit}:${String(c.rank)}`;
-
 export function tally(cards: readonly Card[]): Map<string, number> {
     const counts = new Map<string, number>();
     for (const c of cards) {counts.set(cardKey(c), (counts.get(cardKey(c)) ?? 0) + 1);}
     return counts;
+}
+
+/** Every distinct way to pick `size` cards from the hand. */
+export function subsets(hand: Card[], size: number): Card[][] {
+    const found = new Map<string, Card[]>();
+    const pick = (start: number, chosen: Card[]): void => {
+        if (chosen.length === size) {
+            found.set(moveKey(chosen), chosen);
+            return;
+        }
+        for (let i = start; i < hand.length; i++) {pick(i + 1, [...chosen, hand[i]]);}
+    };
+    pick(0, []);
+    return [...found.values()];
 }

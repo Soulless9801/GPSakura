@@ -1,31 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { allCards } from "/src/shengji/advisor/moves";
-
 import * as SJComp from "./comparison";
-import { Hand } from "./entities";
-import type { Card, Rank, Suit, Trump } from "./entities";
-
-const card = (suit: Suit, rank: number): Card => ({ suit, rank: rank as Rank });
-const H = (rank: number): Card => card("hearts", rank);
-const S = (rank: number): Card => card("spades", rank);
-const C = (rank: number): Card => card("clubs", rank);
-const D = (rank: number): Card => card("diamonds", rank);
-const SJ: Card = card("jokers", 1);
-const BJ: Card = card("jokers", 2);
+import { BJ, C, D, H, S, SJ, card } from "/src/test/shengji";
+import { ALL_CARDS, Hand } from "./entities";
+import type { Card, Trump } from "./entities";
 
 /** spades are trumps, 2 is the trump rank */
 const T: Trump = { suit: "spades", rank: 2 };
 
-function buildHand(cards: Card[]): Hand {
-    const hand = new Hand();
-    for (const c of cards) {hand.addCard(c);}
-    return hand;
-}
-
 const iplay = (cards: Card[], trump: Trump = T): SJComp.IPlay =>
     SJComp.playToInfo({ cards: [...cards], suit: null }, trump);
-const ihand = (cards: Card[], trump: Trump = T): SJComp.IHand => SJComp.handToInfo(buildHand(cards), trump);
+const ihand = (cards: Card[], trump: Trump = T): SJComp.IHand => SJComp.handToInfo(new Hand(cards), trump);
 
 /** may `play` answer `lead` from `hand`? */
 function legal(hand: Card[], lead: Card[], play: Card[], trump: Trump = T): boolean {
@@ -175,7 +160,7 @@ describe("tiny helpers", () => {
 });
 
 describe("isCardNext", () => {
-    const deck = allCards();
+    const deck = ALL_CARDS;
 
     it("steps through a plain suit, skipping the trump rank", () => {
         const T3: Trump = { suit: "spades", rank: 3 };
@@ -582,7 +567,7 @@ describe("isPlayBigger", () => {
 describe("isThrowValid (leading a throw)", () => {
     function leadThrow(play: Card[], hand: Card[], others: Card[][]): boolean {
         return SJComp.isThrowValid(iplay(play), ihand(hand), T)
-            && SJComp.getBeatenGroup(iplay(play), others.map(buildHand), T) === null;
+            && SJComp.getBeatenGroup(iplay(play), others.map((cards) => new Hand(cards)), T) === null;
     }
 
     it("is valid when no opponent can beat any component", () => {

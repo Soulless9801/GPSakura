@@ -6,13 +6,14 @@ import { describe, expect, it } from "vitest";
 
 import RNG from "/src/entities/rng";
 import { analyse } from "/src/shengji/advisor/advisor";
-import { allCards, legalMoves, moveKey, playInfo, toHand } from "/src/shengji/advisor/moves";
-import { buildHand, cardKey, cardsHeld, craft, dealAndSkipKitty, newTable, playRound, seedRandom, tally } from "/src/test/shengji";
 import { legal as oracleLegal, owed as oracleOwed, tier } from "/src/test/oracle";
 
 import * as SJComp from "./comparison";
-import { baseGame } from "./game";
+import { newGame } from "./game";
 import { findGroups, groupCards, shapesOf, topCard } from "./groups";
+import { cardsHeld, craft, dealAndSkipKitty, newTable, playRound, seedRandom, tally } from "/src/test/shengji";
+import { legalMoves, moveKey, playInfo } from "/src/shengji/advisor/moves";
+import { ALL_CARDS, Hand, cardKey } from "./entities";
 import type { Card, Rank, Suit, Trump } from "./entities";
 
 const SUITS: Record<string, Suit> = { S: "spades", H: "hearts", C: "clubs", D: "diamonds" };
@@ -32,7 +33,7 @@ const H4: Trump = { suit: "hearts", rank: 4 };
 const H5: Trump = { suit: "hearts", rank: 5 };
 const NO_TRUMP: Trump = { suit: null, rank: 2 };
 
-const handInfo = (hand: Card[], trump: Trump) => SJComp.handToInfo(toHand(hand), trump);
+const handInfo = (hand: Card[], trump: Trump) => SJComp.handToInfo(new Hand(hand), trump);
 
 /** The engine's answer, after checking that the oracle gives the same one. */
 function follows(trump: Trump, lead: Card[], hand: Card[], play: Card[]): boolean {
@@ -48,7 +49,7 @@ const canLead = (trump: Trump, play: string): boolean =>
     SJComp.isPlayValid(playInfo(cards(play), trump), playInfo([], trump), handInfo(cards(play), trump), trump);
 
 const beatenGroup = (trump: Trump, thrown: string, ...others: string[]): Card[] | null => {
-    const group = SJComp.getBeatenGroup(playInfo(cards(thrown), trump), others.map((hand) => toHand(cards(hand))), trump);
+    const group = SJComp.getBeatenGroup(playInfo(cards(thrown), trump), others.map((hand) => new Hand(cards(hand))), trump);
     return group && groupCards(group);
 };
 
@@ -140,10 +141,10 @@ describe("following", () => {
                 rank: rng.int(2, 14) as Rank,
             };
             // few distinct cards of one line, so that sets and tractors are common
-            const first = rng.pick(allCards());
-            const line = SJComp.sortCards(allCards().filter((card) => SJComp.isSameLine(card, first, trump)), trump);
+            const first = rng.pick(ALL_CARDS);
+            const line = SJComp.sortCards(ALL_CARDS.filter((card) => SJComp.isSameLine(card, first, trump)), trump);
             const start = rng.int(0, Math.max(0, line.length - 7));
-            const left = new Map(allCards().map((card) => [cardKey(card), decks]));
+            const left = new Map(ALL_CARDS.map((card) => [cardKey(card), decks]));
             const take = (card: Card, wanted: number): Card[] => {
                 const inPack = left.get(cardKey(card)) ?? 0;
                 const copies = Math.min(wanted, inPack);
@@ -159,8 +160,8 @@ describe("following", () => {
             };
             const lead = draw(rng.int(1, 12));
             const hand = draw(rng.int(1, 14));
-            while (hand.length < lead.length) {hand.push(...take(rng.pick(allCards()), 1));}
-            for (let extra = 0; extra < 3; extra++) {hand.push(...take(rng.pick(allCards()), 1));}
+            while (hand.length < lead.length) {hand.push(...take(rng.pick(ALL_CARDS), 1));}
+            for (let extra = 0; extra < 3; extra++) {hand.push(...take(rng.pick(ALL_CARDS), 1));}
 
             const ilead = playInfo(lead, trump);
             const ihand = handInfo(hand, trump);
@@ -221,7 +222,7 @@ describe("winning", () => {
 
     it("the best split really is the best: checked against every way to split", () => {
         const rng = new RNG(515);
-        const line = SJComp.sortCards(allCards().filter((card) => SJComp.isTrump(card, S2)), S2);
+        const line = SJComp.sortCards(ALL_CARDS.filter((card) => SJComp.isTrump(card, S2)), S2);
         /** positions of the top of the first shape, over every split, written as plain loops */
         const tops = (counts: number[], [[copies, length], ...others]: [number, number][]): number[] => {
             const out: number[] = [];
@@ -291,7 +292,7 @@ describe("through the game", () => {
     it("a throw is won by its largest group", () => {
         const { state, play, throwCards } = table(["H14 H9x2", "S4x2 S14", "S3 S10x2", "C3x3"]);
         expect(throwCards(0, "H14 H9x2")).toBe(true);
-        expect(state.isThrow).toBe(true);
+        expect(state.info.get("p0")?.play?.cards).toHaveLength(3);
         expect(play(1, "S4x2 S14")).toBe(true);
         expect(state.winner).toBe(1);
         expect(play(2, "S3 S10x2")).toBe(true);
@@ -313,7 +314,6 @@ describe("through the game", () => {
             expect(throwCards(0, "H13 H12 H9x2")).toBe(true);
             expect(state.info.get("p0")?.play?.cards).toEqual(cards("H12"));
             expect(cardsHeld({ game, state, players: ["p0"] })).toEqual(cards("H9x2 H13"));
-            expect(state.isThrow).toBe(false);
             expect(state.turn).toBe(1);
 
             // the trick goes on as an ordinary lead of that group
@@ -366,7 +366,6 @@ describe("through the game", () => {
         const { state, throwCards } = table(["H13 C12", "H14 C4", "D3x2", "D4x2"]);
         expect(throwCards(0, "H13")).toBe(true);
         expect(state.score).toBe(0);
-        expect(state.isThrow).toBe(false);
     });
 });
 
@@ -388,9 +387,9 @@ describe("any number of decks and players", () => {
     });
 
     it("needs a whole number of decks, and a card for everyone", () => {
-        for (const decks of [0, -1, 1.5]) {expect(baseGame().initializeGame(["a", "b"], ["a", "b"], decks)).toBeNull();}
+        for (const decks of [0, -1, 1.5]) {expect(newGame(["a", "b"], ["a", "b"], decks)).toBeNull();}
         const crowd = Array.from({ length: 52 }, (_, i) => String(i));
-        expect(baseGame().initializeGame(crowd, crowd, 1)).toBeNull();
+        expect(newGame(crowd, crowd, 1)).toBeNull();
     });
 
     it.each([[3, 2], [5, 3], [8, 4]])("with %i decks the jokers need all of one kind or %i of each", (decks, half) => {
@@ -444,9 +443,9 @@ describe("the advisor on large hands", () => {
         for (let i = 0; i < 80; i++) {
             const trump: Trump = { suit: rng.pick<Suit | null>(["spades", null]), rank: rng.int(2, 14) as Rank };
             // Deal the led line first, several copies at a time: long lines full of sets are the hard case.
-            const first = rng.pick(allCards());
-            const inLine = rng.shuffle(allCards().filter((card) => SJComp.isSameLine(card, first, trump)));
-            const others = rng.shuffle(allCards().filter((card) => !SJComp.isSameLine(card, first, trump)));
+            const first = rng.pick(ALL_CARDS);
+            const inLine = rng.shuffle(ALL_CARDS.filter((card) => SJComp.isSameLine(card, first, trump)));
+            const others = rng.shuffle(ALL_CARDS.filter((card) => !SJComp.isSameLine(card, first, trump)));
             const lead: Card[] = [];
             const hand: Card[] = [];
             const leadSize = rng.int(1, 50);
@@ -511,5 +510,5 @@ describe("the advisor on large hands", () => {
 it("sorting leaves cards of equal strength in the order they came", () => {
     const equal = cards("D2 H2 C2 H2");
     expect(SJComp.sortCards([...cards("S2"), ...equal, ...cards("S3")], S2)).toEqual([...cards("S3"), ...equal, ...cards("S2")]);
-    expect(buildHand(equal).countCard(equal[1])).toBe(2);
+    expect(new Hand(equal).countCard(equal[1])).toBe(2);
 });

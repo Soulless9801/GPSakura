@@ -20,7 +20,7 @@ export default class RNG {
         return Math.floor(this.next() * (max - min + 1)) + min;
     }
 
-    pick<T>(arr: T[]): T {
+    pick<T>(arr: readonly T[]): T {
         return arr[this.int(0, arr.length - 1)];
     }
 
@@ -28,7 +28,7 @@ export default class RNG {
         return this.next() < p;
     }
 
-    shuffle<T>(arr: T[]): T[] {
+    shuffle<T>(arr: readonly T[]): T[] {
         const shuffled = arr.slice();
         for (let i = shuffled.length - 1; i > 0; i--) {
             const j = this.int(0, i);

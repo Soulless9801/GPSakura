@@ -2,11 +2,12 @@ import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
 import { analyse } from "/src/shengji/advisor/advisor";
-import { allCards, cardKey, moveKey } from "/src/shengji/advisor/moves";
+import { moveKey } from "/src/shengji/advisor/moves";
 import { HARMFUL_RULES, PARAMETERS } from "/src/shengji/advisor/playbook";
 import type { Advice, Card, Move, Position, Rank, Suit, Trump } from "/src/shengji/advisor/types";
 
 import * as CardModule from '/src/entities/card';
+import { cardKey } from '/src/shengji/core/entities';
 
 import "./Advisor.css";
 
@@ -121,14 +122,14 @@ export default function Advisor() {
     const advice: Advice = useMemo(() => {
         const position: Position = {
             numPlayers,
-            decks: numPlayers / 2,
+            decks,
             trump: { suit: trumpSuit, rank: trumpRank },
             hand,
             trick,
             seen,
         };
         return analyse(position);
-    }, [numPlayers, trumpSuit, trumpRank, hand, trick, seen]);
+    }, [numPlayers, decks, trumpSuit, trumpRank, hand, trick, seen]);
 
     // how many copies of each card the position already accounts for
     const used = useMemo(() => {
@@ -139,21 +140,14 @@ export default function Advisor() {
         return counts;
     }, [hand, trick, seen]);
 
-    const addCard = (card: Card): void => {
-        if (target.kind === "hand") { setHand((prev) => [...prev, card]); }
-        else if (target.kind === "seen") { setSeen((prev) => [...prev, card]); }
-        else {
-            setTrick((prev) =>
-                prev.map((play, i) => (i === target.index ? [...play, card] : play)),
-            );
-        }
+    const edit = (where: Target, change: (cards: Card[]) => Card[]): void => {
+        if (where.kind === "hand") { setHand(change); }
+        else if (where.kind === "seen") { setSeen(change); }
+        else { setTrick((prev) => prev.map((play, i) => (i === where.index ? change(play) : play))); }
     };
 
     const removeFrom = (where: Target, index: number): void => {
-        const drop = (list: Card[]): Card[] => list.filter((_, i) => i !== index);
-        if (where.kind === "hand") { setHand(drop); }
-        else if (where.kind === "seen") { setSeen(drop); }
-        else { setTrick((prev) => prev.map((play, i) => (i === where.index ? drop(play) : play))); }
+        edit(where, (cards) => cards.filter((_, i) => i !== index));
     };
 
     const addPlay = (): void => {
@@ -253,50 +247,29 @@ export default function Advisor() {
                         </span>
                     </header>
 
-                    {CardModule.PLAY_SUITS.map((suit) => (
+                    {CardModule.SUITS.map((suit) => (
                         <div key={suit} className="advPickRow">
-                            <span className={`advPickRow__suit${CardModule.isRed({ suit, rank: 2 }) ? " advRed" : ""}`}>
+                            <span className={`advPickRow__suit${suit !== "jokers" && CardModule.isRed({ suit, rank: 2 }) ? " advRed" : ""}`}>
                                 {CardModule.SUIT_GLYPH[suit]}
                             </span>
-                            {CardModule.RANKS.map((rank) => {
-                                const card: Card = { suit, rank };
-                                const spent: number = used.get(cardKey(card)) || 0;
-                                return (
-                                    <button
-                                        key={rank}
-                                        className={`advPick${spent ? " advPick--used" : ""}`}
-                                        disabled={spent >= decks}
-                                        onClick={() => { addCard(card); }}
-                                        title={`add ${CardModule.cardName(card)}`}
-                                    >
-                                        {CardModule.RANK_LABEL[rank] || rank}
-                                        {spent > 0 && <span className="advPick__used">{spent}</span>}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    ))}
-
-                    <div className="advPickRow">
-                        <span className="advPickRow__suit">{CardModule.SUIT_GLYPH.jokers}</span>
-                        {allCards()
-                            .filter((card) => card.suit === "jokers")
-                            .map((card) => {
+                            {CardModule.ALL_CARDS.filter((card) => card.suit === suit).map((card) => {
+                                const joker: boolean = suit === "jokers";
                                 const spent: number = used.get(cardKey(card)) || 0;
                                 return (
                                     <button
                                         key={card.rank}
-                                        className={`advPick advPick--joker${spent ? " advPick--used" : ""}${CardModule.isRed(card) ? " advRed" : ""}`}
+                                        className={`advPick${joker ? " advPick--joker" : ""}${spent ? " advPick--used" : ""}${joker && CardModule.isRed(card) ? " advRed" : ""}`}
                                         disabled={spent >= decks}
-                                        onClick={() => { addCard(card); }}
-                                        title={`add the ${CardModule.cardName(card)}`}
+                                        onClick={() => { edit(target, (cards) => [...cards, card]); }}
+                                        title={`add ${joker ? "the " : ""}${CardModule.cardName(card)}`}
                                     >
                                         {CardModule.rankLabel(card)}
                                         {spent > 0 && <span className="advPick__used">{spent}</span>}
                                     </button>
                                 );
                             })}
-                    </div>
+                        </div>
+                    ))}
                 </section>
                 <div className="ui-panel advPanel advInventory">
                     <section className="advHand">
@@ -417,7 +390,7 @@ export default function Advisor() {
                             <div className="advStats">
                                 <span className="advStat">
                                     <span className="advStat__value">
-                                        {Math.round((best.winProbability ?? 0) * 100)}%
+                                        {Math.round(best.winProbability * 100)}%
                                     </span>
                                     <span className="advStat__label">your side holds it</span>
                                 </span>
@@ -476,8 +449,6 @@ export default function Advisor() {
                                 same, so this one is arbitrary.
                             </p>
                         )}
-
-
                     </section>
                     {alternatives.length > 0 && (
                         <section className="ui-panel advPanel advAlternatives">

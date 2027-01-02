@@ -155,7 +155,7 @@ async function startGame(): Promise<void> {
 
 async function dealt(): Promise<void> {
     await startGame();
-    expect((await send("p0", "speed_draw")).status).toBe(200);
+    expect((await send("p0", "speed")).status).toBe(200);
 }
 
 /** what the room holds right now, for changing or checking it directly */
@@ -196,6 +196,7 @@ describe("request validation", () => {
     });
 
     it.each(["constructor", "__proto__", "toString", "hasOwnProperty"])("rejects the action %s like any unknown one", async (action) => {
+        await startGame();
         const res = await send("p0", action);
         expect(res.status).toBe(400);
         expect(res.json.error).toMatch(/Invalid action/);
@@ -214,6 +215,7 @@ describe("request validation", () => {
     });
 
     it("rejects an unknown action", async () => {
+        await startGame();
         const res = await send("p0", "cheat");
         expect(res.status).toBe(400);
         expect(res.json.error).toMatch(/Invalid action/);
@@ -419,7 +421,7 @@ describe("drawing and the kitty", () => {
         const state = await savedState();
         expect(state.info.get("p0")?.handRevision).toBe(drawn.json.revision);
         expect(state.info.get("p1")?.handRevision).toBe(0);
-        await send("p0", "speed_draw");
+        await send("p0", "speed");
         const dealt = await savedState();
         for (const player of PLAYERS) {expect(dealt.info.get(player)?.handRevision).toBe(dealt.revision);}
     });
@@ -431,16 +433,12 @@ describe("drawing and the kitty", () => {
         expect(fake.ably.published.filter((m) => m.event === "state_change")).toHaveLength(1);
     });
 
-    it("`speed_draw` finishes the deal", async () => {
-        await dealt();
+    it("`speed` finishes the deal", async () => {
+        await startGame();
+        expect((await send("p0", "speed")).json.msg).toBe("Speed draw executed");
         const state = await savedState();
         expect(state.draw).toBe(false);
         expect(state.exchangingKitty).toBe(true);
-    });
-
-    it("`speed` also finishes the deal", async () => {
-        await startGame();
-        expect((await send("p0", "speed")).json.msg).toBe("Speed draw executed");
     });
 
     it("only the dealer sees the kitty", async () => {
@@ -710,7 +708,7 @@ describe("pausing", () => {
 
     it("blocks game actions with 423 while paused", async () => {
         await paused();
-        for (const action of ["draw", "play", "trump", "exchange", "kitty", "start", "speed_draw"]) {
+        for (const action of ["draw", "play", "trump", "exchange", "kitty", "start", "speed"]) {
             const res = await send("p0", action, {});
             expect(res.status, action).toBe(423);
         }
@@ -1015,30 +1013,26 @@ describe("a saved action is reported as saved", () => {
 });
 
 describe("the speed-draw shortcut is development only", () => {
-    const speedActions = ["speed_draw", "speed"];
-
-    it.each(speedActions)("`%s` works under `netlify dev` (CONTEXT=dev)", async (action) => {
+    it("works under `netlify dev` (CONTEXT=dev)", async () => {
         await startGame();
-        expect((await send("p0", action)).status).toBe(200);
+        expect((await send("p0", "speed")).status).toBe(200);
         expect((await savedState()).draw).toBe(false);
     });
 
-    it.each(speedActions)("`%s` works when NETLIFY_DEV=true", async (action) => {
+    it("works when NETLIFY_DEV=true", async () => {
         vi.stubEnv("CONTEXT", "");
         vi.stubEnv("NETLIFY_DEV", "true");
         await startGame();
-        expect((await send("p0", action)).status).toBe(200);
+        expect((await send("p0", "speed")).status).toBe(200);
     });
 
     it.each(["production", "deploy-preview", "branch-deploy", ""])("is refused when CONTEXT=%j", async (context) => {
         await startGame();
         vi.stubEnv("CONTEXT", context);
         vi.stubEnv("NETLIFY_DEV", "");
-        for (const action of speedActions) {
-            const res = await send("p0", action);
-            expect(res.status, `${action} in ${context}`).toBe(403);
-            expect(res.json.error).toMatch(/only available in development/);
-        }
+        const res = await send("p0", "speed");
+        expect(res.status).toBe(403);
+        expect(res.json.error).toMatch(/only available in development/);
         expect((await savedState()).draw).toBe(true); // nothing was dealt
     });
 
@@ -1047,14 +1041,14 @@ describe("the speed-draw shortcut is development only", () => {
         vi.stubEnv("CONTEXT", "production");
         const before = String(fake.kv.get(`game:${ROOM}`));
         fake.ably.published.length = 0;
-        await send("p0", "speed_draw");
+        await send("p0", "speed");
         expect(String(fake.kv.get(`game:${ROOM}`))).toBe(before);
         expect(fake.ably.published).toHaveLength(0);
     });
 
-    it.each(speedActions)("even in development `%s` is for seated players only", async (action) => {
+    it("is for seated players only, even in development", async () => {
         await startGame();
-        const res = await send("stranger", action);
+        const res = await send("stranger", "speed");
         expect(res.status).toBe(403);
         expect(res.json.error).toBe("Only players can speed draw");
         expect((await savedState()).draw).toBe(true);
@@ -1062,7 +1056,7 @@ describe("the speed-draw shortcut is development only", () => {
 
     it("every seated player may use it in development", async () => {
         await startGame();
-        expect((await send("p3", "speed_draw")).status).toBe(200);
+        expect((await send("p3", "speed")).status).toBe(200);
     });
 });
 

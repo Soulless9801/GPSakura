@@ -1,33 +1,21 @@
 import { describe, expect, it } from "vitest";
 
 import RNG from "/src/entities/rng";
-import { legalMoves, moveKey, playInfo, toHand } from "/src/shengji/advisor/moves";
-import { craft } from "/src/test/shengji";
 
 import * as SJComp from "./comparison";
+import { C, D, H, S, card, craft, subsets, tally } from "/src/test/shengji";
+import { legalMoves, moveKey, playInfo } from "/src/shengji/advisor/moves";
+import { Hand, cardKey } from "./entities";
 import type { Card, Rank, Suit, Trump } from "./entities";
 
-const card = (suit: Suit, rank: number): Card => ({ suit, rank: rank as Rank });
-const H = (rank: number): Card => card("hearts", rank);
-const C = (rank: number): Card => card("clubs", rank);
-const D = (rank: number): Card => card("diamonds", rank);
-const S = (rank: number): Card => card("spades", rank);
-
 const TRUMP: Trump = { suit: "spades", rank: 2 };
-const key = (c: Card): string => `${c.suit}:${String(c.rank)}`;
 
-function counts(cards: Card[]): Map<string, number> {
-    const out = new Map<string, number>();
-    for (const c of cards) {out.set(key(c), (out.get(key(c)) ?? 0) + 1);}
-    return out;
-}
-
-const ihand = (cards: Card[], trump: Trump = TRUMP): SJComp.IHand => SJComp.handToInfo(toHand(cards), trump);
+const ihand = (cards: Card[], trump: Trump = TRUMP): SJComp.IHand => SJComp.handToInfo(new Hand(cards), trump);
 
 /** may `play` be led as a throw, given the other players' hands? */
 function leadThrow(play: Card[], others: Card[][], trump: Trump = TRUMP): boolean {
     return SJComp.isThrowValid(playInfo(play, trump), ihand(play, trump), trump)
-        && SJComp.getBeatenGroup(playInfo(play, trump), others.map(toHand), trump) === null;
+        && SJComp.getBeatenGroup(playInfo(play, trump), others.map((hand) => new Hand(hand)), trump) === null;
 }
 
 function followThrow(lead: Card[], hand: Card[], play: Card[], trump: Trump = TRUMP): boolean {
@@ -119,7 +107,7 @@ describe("leading a throw: can an opponent beat it?", () => {
 describe("leading a throw: independent oracle for 'beatable'", () => {
     /** can `opponent` beat the m-tuple run of n cards topped by `top`? written as plain loops */
     function oracleBeats(opponent: Card[], n: number, m: number, top: Card, trump: Trump): boolean {
-        const held = counts(opponent.filter((c) => SJComp.isSameLine(c, top, trump)));
+        const held = tally(opponent.filter((c) => SJComp.isSameLine(c, top, trump)));
         const line: Card[] = [];
         for (const k of held.keys()) {
             const [suit, rank] = k.split(":");
@@ -132,7 +120,7 @@ describe("leading a throw: independent oracle for 'beatable'", () => {
             let ok = true;
             for (let k = 0; k < n && ok; k++) {
                 const idx = top2 - k;
-                if (idx < 0 || (held.get(key(line[idx])) ?? 0) < m) {ok = false;}
+                if (idx < 0 || (held.get(cardKey(line[idx])) ?? 0) < m) {ok = false;}
                 else if (k > 0 && !SJComp.isCardNext(line[idx + 1], line[idx], trump)) {ok = false;}
             }
             if (ok) {return true;}
@@ -146,8 +134,8 @@ describe("leading a throw: independent oracle for 'beatable'", () => {
         let guard = 0;
         while (out.length < size && guard++ < 200) {
             const c = H(rng.pick(ranks));
-            if ((used.get(key(c)) ?? 0) >= maxCopies) {continue;}
-            used.set(key(c), (used.get(key(c)) ?? 0) + 1);
+            if ((used.get(cardKey(c)) ?? 0) >= maxCopies) {continue;}
+            used.set(cardKey(c), (used.get(cardKey(c)) ?? 0) + 1);
             out.push(c);
         }
         return out;
@@ -268,37 +256,15 @@ describe("following a throw made only of singles (independent oracle)", () => {
     // "same number of cards, follow the suit, dump a short suit".
     function oracle(hand: Card[], lead: Card[], play: Card[], trump: Trump): boolean {
         if (play.length !== lead.length) {return false;}
-        const held = counts(hand);
-        for (const [k, n] of counts(play)) {
+        const held = tally(hand);
+        for (const [k, n] of tally(play)) {
             if ((held.get(k) ?? 0) < n) {return false;}
         }
         const inLine = (c: Card): boolean => SJComp.isSameLine(c, lead[0], trump);
         const suitCards = hand.filter(inLine);
         if (suitCards.length >= lead.length) {return play.every(inLine);}
-        const played = counts(play);
-        return [...counts(suitCards)].every(([k, n]) => (played.get(k) ?? 0) >= n);
-    }
-
-    function subsets(hand: Card[], size: number): Card[][] {
-        const seen = new Set<string>();
-        const out: Card[][] = [];
-        const pick = (start: number, chosen: Card[]): void => {
-            if (chosen.length === size) {
-                const id = moveKey(chosen);
-                if (!seen.has(id)) {
-                    seen.add(id);
-                    out.push([...chosen]);
-                }
-                return;
-            }
-            for (let i = start; i < hand.length; i++) {
-                chosen.push(hand[i]);
-                pick(i + 1, chosen);
-                chosen.pop();
-            }
-        };
-        pick(0, []);
-        return out;
+        const played = tally(play);
+        return [...tally(suitCards)].every(([k, n]) => (played.get(k) ?? 0) >= n);
     }
 
     it("agrees on every possible reply", () => {
@@ -336,12 +302,12 @@ describe("following a throw made only of singles (independent oracle)", () => {
             }
             while (hand.length < 10) {hand.push(C(rng.int(3, 14)));}
             const trump: Trump = trial % 2 ? TRUMP : { suit: "hearts", rank: 2 };
-            const held = counts(hand);
-            const heldPairs = [3, 4, 5, 6, 7, 8].filter(rank => held.get(key(H(rank))) === 2);
+            const held = tally(hand);
+            const heldPairs = [3, 4, 5, 6, 7, 8].filter(rank => held.get(cardKey(H(rank))) === 2);
             const needsTractor = heldPairs.some(rank => heldPairs.includes(rank + 1));
             for (const play of subsets(hand, lead.length)) {
-                const played = counts(play);
-                const playedPairs = heldPairs.filter(rank => played.get(key(H(rank))) === 2);
+                const played = tally(play);
+                const playedPairs = heldPairs.filter(rank => played.get(cardKey(H(rank))) === 2);
                 const hasTractor = playedPairs.some(rank => playedPairs.includes(rank + 1));
                 const expected = oracle(hand, lead, play, trump)
                     && playedPairs.length >= Math.min(3, heldPairs.length)
@@ -379,7 +345,7 @@ describe("the advisor can answer a throw", () => {
     it("never offers a play that breaks the suit-following rule", () => {
         const hand = [H(3), C(4), C(5), C(6)];
         for (const move of legalMoves(hand, lead, TRUMP)) {
-            expect(move.some((c) => key(c) === "hearts:3"), moveKey(move)).toBe(true);
+            expect(move.some((c) => cardKey(c) === "hearts:3"), moveKey(move)).toBe(true);
         }
     });
 
@@ -416,7 +382,7 @@ describe("a throw through the game", () => {
     it("is accepted when unbeatable and makes the trick a throw", () => {
         const { game, state } = setup();
         expect(game.tryThrow("p0", { cards: [H(14), H(13), H(12)], suit: null })).toBe(true);
-        expect(state.isThrow).toBe(true);
+        expect(state.info.get("p0")?.play?.cards).toEqual([H(12), H(13), H(14)]);
         expect(state.turn).toBe(1);
     });
 
@@ -427,7 +393,6 @@ describe("a throw through the game", () => {
         });
         expect(game.tryThrow("p0", { cards: [H(13), H(12)], suit: null })).toBe(true);
         expect(state.info.get("p0")?.play?.cards).toEqual([H(12)]);
-        expect(state.isThrow).toBe(false);
         expect(state.turn).toBe(1);
     });
 
@@ -448,7 +413,6 @@ describe("a throw through the game", () => {
         game.tryThrow("p3", { cards: [H(4), H(5), H(6)], suit: null });
 
         expect(state.cardsLeft).toBe(1); // 4 - 3 cards
-        expect(state.isThrow).toBe(false);
         expect(state.winner).toBe(0); // the throw cannot be beaten
         expect(state.leader).toBe(0);
         expect(state.turn).toBe(0);

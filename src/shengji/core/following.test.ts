@@ -1,51 +1,17 @@
 import { describe, expect, it } from "vitest";
 
 import RNG from "/src/entities/rng";
-import { legalMoves, moveKey, playInfo, toHand } from "/src/shengji/advisor/moves";
 
 import * as SJComp from "./comparison";
-import type { Card, Rank, Suit, Trump } from "./entities";
-
-const card = (suit: Suit, rank: number): Card => ({ suit, rank: rank as Rank });
-const H = (rank: number): Card => card("hearts", rank);
-const C = (rank: number): Card => card("clubs", rank);
-const S = (rank: number): Card => card("spades", rank);
+import { C, H, S, card, subsets, tally } from "/src/test/shengji";
+import { legalMoves, moveKey, playInfo } from "/src/shengji/advisor/moves";
+import { Hand, cardKey } from "./entities";
+import type { Card, Rank, Trump } from "./entities";
 
 const TRUMP: Trump = { suit: "spades", rank: 2 };
 
 function legal(hand: Card[], lead: Card[], play: Card[], trump: Trump = TRUMP): boolean {
-    return SJComp.isPlayValid(playInfo(play, trump), playInfo(lead, trump), SJComp.handToInfo(toHand(hand), trump), trump);
-}
-
-const key = (c: Card): string => `${c.suit}:${String(c.rank)}`;
-
-function counts(cards: Card[]): Map<string, number> {
-    const out = new Map<string, number>();
-    for (const c of cards) {out.set(key(c), (out.get(key(c)) ?? 0) + 1);}
-    return out;
-}
-
-/** every distinct way to pick `size` cards from the hand (as sorted multisets) */
-function subsets(hand: Card[], size: number): Card[][] {
-    const seen = new Set<string>();
-    const out: Card[][] = [];
-    const pick = (start: number, chosen: Card[]): void => {
-        if (chosen.length === size) {
-            const id = moveKey(chosen);
-            if (!seen.has(id)) {
-                seen.add(id);
-                out.push([...chosen]);
-            }
-            return;
-        }
-        for (let i = start; i < hand.length; i++) {
-            chosen.push(hand[i]);
-            pick(i + 1, chosen);
-            chosen.pop();
-        }
-    };
-    pick(0, []);
-    return out;
+    return SJComp.isPlayValid(playInfo(play, trump), playInfo(lead, trump), SJComp.handToInfo(new Hand(hand), trump), trump);
 }
 
 /**
@@ -61,8 +27,8 @@ function subsets(hand: Card[], size: number): Card[][] {
 function oracle(hand: Card[], lead: Card[], play: Card[], trump: Trump): boolean {
     if (play.length !== lead.length) {return false;}
 
-    const held = counts(hand);
-    for (const [k, n] of counts(play)) {
+    const held = tally(hand);
+    for (const [k, n] of tally(play)) {
         if ((held.get(k) ?? 0) < n) {return false;}
     }
 
@@ -74,14 +40,14 @@ function oracle(hand: Card[], lead: Card[], play: Card[], trump: Trump): boolean
         if (playedSuit.length !== play.length) {return false;}
     } else {
         // all of the short suit must be played
-        const playedCounts = counts(play);
-        for (const [k, n] of counts(suitCards)) {
+        const playedCounts = tally(play);
+        for (const [k, n] of tally(suitCards)) {
             if ((playedCounts.get(k) ?? 0) < n) {return false;}
         }
     }
 
     if (lead.length === 2 && suitCards.length >= 2) {
-        const hasTruePair = [...counts(suitCards).values()].some((n) => n === 2);
+        const hasTruePair = [...tally(suitCards).values()].some((n) => n === 2);
         if (hasTruePair && !(play[0].suit === play[1].suit && play[0].rank === play[1].rank)) {return false;}
     }
 
@@ -99,8 +65,8 @@ function randomHand(rng: RNG, size: number, maxCopies: number): Card[] {
     const used = new Map<string, number>();
     while (hand.length < size) {
         const c = rng.pick(pool);
-        if ((used.get(key(c)) ?? 0) >= maxCopies) {continue;}
-        used.set(key(c), (used.get(key(c)) ?? 0) + 1);
+        if ((used.get(cardKey(c)) ?? 0) >= maxCopies) {continue;}
+        used.set(cardKey(c), (used.get(cardKey(c)) ?? 0) + 1);
         hand.push(c);
     }
     return hand;
@@ -121,7 +87,7 @@ describe("following a single or a pair (compared with an independent oracle)", (
             const lead = leadPair ? [leadSuitCard, leadSuitCard] : [leadSuitCard];
             if (lead.length > hand.length) {continue;}
 
-            const handCounts = [...counts(hand.filter((c) => SJComp.isSameLine(c, lead[0], trump))).values()];
+            const handCounts = [...tally(hand.filter((c) => SJComp.isSameLine(c, lead[0], trump))).values()];
             if (leadPair && handCounts.some((n) => n === 2)) {pairs++;}
             if (leadPair && handCounts.some((n) => n > 2)) {triples++;}
 

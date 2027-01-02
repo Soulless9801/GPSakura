@@ -1,29 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import * as SJComp from "/src/shengji/core/comparison";
-
-import {
-    SUITS,
-    allCards,
-    cardKey,
-    distinctCounts,
-    legalMoves,
-    moveKey,
-    playInfo,
-    pointValue,
-    strengthOrder,
-    toHand,
-    totalPoints,
-} from "./moves";
-import type { Card, Move, Rank, Suit, Trump } from "./types";
-
-const card = (suit: Suit, rank: number): Card => ({ suit, rank: rank as Rank });
-const H = (rank: number): Card => card("hearts", rank);
-const S = (rank: number): Card => card("spades", rank);
-const C = (rank: number): Card => card("clubs", rank);
-const D = (rank: number): Card => card("diamonds", rank);
-const SJ = card("jokers", 1);
-const BJ = card("jokers", 2);
+import { BJ, C, D, H, S, SJ } from "/src/test/shengji";
+import { distinctCounts, legalMoves, moveKey, playInfo, strengthOrder } from "./moves";
+import { ALL_CARDS, Hand, cardKey } from "/src/shengji/core/entities";
+import type { Card, Move, Trump } from "./types";
 
 const TRUMP: Trump = { suit: "spades", rank: 2 };
 
@@ -42,40 +23,7 @@ describe("keys", () => {
     });
 });
 
-describe("allCards", () => {
-    it("is the 54 distinct cards of one pack", () => {
-        const cards = allCards();
-        expect(cards).toHaveLength(54);
-        expect(new Set(cards.map(cardKey)).size).toBe(54);
-        expect(cards.filter((c) => c.suit === "jokers")).toHaveLength(2);
-        expect(cards.some((c) => c.rank === 1 && c.suit !== "jokers")).toBe(false);
-    });
-
-    it("lists suits in the documented enumeration order", () => {
-        expect(SUITS).toEqual(["spades", "hearts", "diamonds", "clubs"]);
-        expect(allCards()[0]).toEqual(S(2));
-    });
-});
-
-describe("points", () => {
-    it("pointValue and totalPoints agree with the game rules", () => {
-        expect(pointValue(H(5))).toBe(5);
-        expect(totalPoints([H(5), H(10), S(13), C(3)])).toBe(25);
-        expect(totalPoints([])).toBe(0);
-    });
-
-    it("one pack carries 100 points", () => {
-        expect(totalPoints(allCards())).toBe(100);
-    });
-});
-
-describe("toHand / distinctCounts", () => {
-    it("toHand counts copies", () => {
-        const hand = toHand([H(3), H(3), S(4)]);
-        expect(hand.countCard(H(3))).toBe(2);
-        expect(hand.countCard(S(4))).toBe(1);
-    });
-
+describe("distinctCounts", () => {
     it("distinctCounts groups by card and sorts by suit then rank", () => {
         const out = distinctCounts([S(4), H(9), H(3), H(9), C(2)]);
         expect(out.map(([c, n]) => `${cardKey(c)}x${String(n)}`)).toEqual([
@@ -118,8 +66,8 @@ describe("strengthOrder", () => {
 
     it("puts every trump above every plain card", () => {
         const order = strengthOrder(TRUMP);
-        const plain = Math.max(...allCards().filter((c) => !SJComp.isTrump(c, TRUMP)).map((c) => order.get(cardKey(c)) ?? -1));
-        const main = Math.min(...allCards().filter((c) => SJComp.isTrump(c, TRUMP)).map((c) => order.get(cardKey(c)) ?? 99));
+        const plain = Math.max(...ALL_CARDS.filter((c) => !SJComp.isTrump(c, TRUMP)).map((c) => order.get(cardKey(c)) ?? -1));
+        const main = Math.min(...ALL_CARDS.filter((c) => SJComp.isTrump(c, TRUMP)).map((c) => order.get(cardKey(c)) ?? 99));
         expect(plain).toBeLessThan(main);
     });
 
@@ -174,7 +122,7 @@ describe("leading moves", () => {
 
     it("every lead it produces is a single group the engine accepts", () => {
         const hand = [H(3), H(3), H(4), H(4), S(14), S(14), H(2), H(2), SJ, SJ, BJ, C(9)];
-        const ihand = SJComp.handToInfo(toHand(hand), TRUMP);
+        const ihand = SJComp.handToInfo(new Hand(hand), TRUMP);
         const empty = playInfo([], TRUMP);
         for (const move of legalMoves(hand, null, TRUMP)) {
             expect(SJComp.isPlayValid(playInfo(move, TRUMP), empty, ihand, TRUMP), moveKey(move)).toBe(true);
@@ -221,7 +169,7 @@ describe("following moves", () => {
         ];
         const leads: Move[] = [[H(12)], [H(12), H(12)], [S(9)], [H(8), H(8), H(9), H(9)]];
         for (const hand of hands) {
-            const ihand = SJComp.handToInfo(toHand(hand), TRUMP);
+            const ihand = SJComp.handToInfo(new Hand(hand), TRUMP);
             for (const lead of leads) {
                 if (lead.length > hand.length) {continue;}
                 const ilead = playInfo(lead, TRUMP);

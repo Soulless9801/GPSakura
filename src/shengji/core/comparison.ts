@@ -3,10 +3,10 @@
  *
  * A player who can follow gives the groups they owe; a play wins by its largest group.
  */
-import { Hand } from "/src/shengji/core/entities";
+import { ALL_CARDS, Hand } from "/src/shengji/core/entities";
 import { compareShapes, countCards, findGroups, findOwed, groupCards, shapeOf, shapesOf, splitIntoGroups, toSet, topCard } from "/src/shengji/core/groups";
 import { isCardBigger, isCardEqual, isSameLine, sortCards } from "/src/shengji/core/lines";
-import type { Card, Play, Rank, Suit, Trump } from "/src/shengji/core/entities";
+import type { Card, Play, Trump } from "/src/shengji/core/entities";
 import type { CardSet, Group, Shape } from "/src/shengji/core/groups";
 
 export { isCardBigger, isCardEqual, isCardNext, isSameLine, isTrump, sortCards } from "/src/shengji/core/lines";
@@ -24,25 +24,15 @@ export interface IPlay {
     readonly groups: Group[]; // weakest first; worked out when first asked for, as most plays never need it
 }
 
-const SUITS: Suit[] = ["spades", "hearts", "diamonds", "clubs", "jokers"];
-
 export function handToInfo(hand: Hand, trump: Trump): IHand {
-    const cards: Card[] = [];
-    for (const suit of SUITS) {
-        for (let rank = 1; rank <= 14; rank++) {
-            const card: Card = { suit, rank: rank as Rank };
-            if (hand.countCard(card) > 0) {cards.push(card);}
-        }
-    }
-    return { hand, sets: sortCards(cards, trump).map((card) => toSet(card, hand.countCard(card), trump)) };
+    const cards = sortCards(ALL_CARDS.filter((card) => hand.countCard(card) > 0), trump);
+    return { hand, sets: cards.map((card) => toSet(card, hand.countCard(card), trump)) };
 }
 
 /** Sorts the play's own cards as well. */
 export function playToInfo(play: Play, trump: Trump): IPlay {
     sortCards(play.cards, trump);
-    const hand = new Hand();
-    for (const card of play.cards) {hand.addCard(card);}
-    const ihand = handToInfo(hand, trump);
+    const ihand = handToInfo(new Hand(play.cards), trump);
     let groups: Group[] | undefined;
     return { play, ihand, get groups() {return groups ??= splitIntoGroups(ihand.sets);} };
 }

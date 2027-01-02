@@ -25,7 +25,15 @@ export const SUIT_GLYPH: Record<string, string> = {
 export const RANK_LABEL: Record<number, string> = { 11: "J", 12: "Q", 13: "K", 14: "A" };
 
 export const PLAY_SUITS: Suit[] = ["spades", "hearts", "diamonds", "clubs"];
+export const SUITS: Suit[] = [...PLAY_SUITS, "jokers"];
 export const RANKS: Rank[] = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+
+/** The 54 different cards, in the order that decks are built and equally strong cards are listed. */
+export const ALL_CARDS: readonly Card[] = [
+    ...PLAY_SUITS.flatMap((suit) => RANKS.map((rank) => ({ suit, rank }))),
+    { suit: "jokers", rank: 1 },
+    { suit: "jokers", rank: 2 },
+];
 
 export function isRed(card: Card): boolean {
     if (card.suit === "jokers") {return card.rank === 2;}
@@ -51,17 +59,9 @@ export class Deck {
     private cards: Card[];
 
     constructor(decks: number, seed?: number) {
-        this.cards = []
-        for (const suit of ["spades", "hearts", "diamonds", "clubs", "jokers"] as Suit[]) {
-            for (let rank = 1; rank <= 14; rank++){
-                const card : Card = { suit, rank: rank as Rank };
-                if (!validateCard(card)) {continue;}
-                for (let d = 0; d < decks; d++) {this.cards.push(card);}
-            }
-        }
+        this.cards = ALL_CARDS.flatMap((card) => Array<Card>(decks).fill(card));
         if (seed !== undefined) {
-            const rng = new RNG(seed);
-            this.cards = rng.shuffle(this.cards);
+            this.cards = new RNG(seed).shuffle(this.cards);
         } else {
             this.shuffle();
         }
@@ -75,8 +75,7 @@ export class Deck {
     }
 
     draw(): Card | null {
-        if (this.cards.length === 0) {return null;}
-        return this.cards.pop() || null;
+        return this.cards.pop() ?? null;
     }
 
     // `this.prototype` (not `Deck.prototype`) so a subclass calling super.deserialize gets
@@ -93,39 +92,3 @@ export class Deck {
         return cards;
     }
 }
-
-// export class Hand {
-    
-//     private cards: Map<Suit, Map<Rank, number>>;
-
-//     constructor() {
-//         this.cards = new Map<Suit, Map<Rank, number>>();
-//         for (const suit of ["spades", "hearts", "diamonds", "clubs", "jokers"] as Suit[]) {
-//             this.cards.set(suit, new Map<Rank, number>());
-//         }
-//     }
-
-//     countCard(card: Card): number {
-//         return this.cards.get(card.suit)?.get(card.rank) || 0;
-//     }
-
-//     addCard(card: Card): void {
-//         const suitMap = this.cards.get(card.suit);
-//         if (!suitMap) return; // should never happen
-//         const prev = suitMap.get(card.rank) || 0;
-//         suitMap.set(card.rank, prev + 1);
-//     }
-
-//     removeCard(card: Card): void {
-//         const suitMap = this.cards.get(card.suit);
-//         if (!suitMap) return; // should never happen
-//         const prev = suitMap.get(card.rank) || 0;
-//         suitMap.set(card.rank, Math.max(0, prev - 1));
-//     }
-
-//     static deserialize(data: { cards: Map<Suit, Map<Rank, number>> }): Hand {
-//         const hand = new Hand();
-//         hand.cards = new Map(data.cards);
-//         return hand;
-//     }
-// }

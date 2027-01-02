@@ -1,50 +1,32 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import RNG from "/src/entities/rng";
-import {
-    buildHand,
-    card,
-    cardKey,
-    cardsHeld,
-    craft,
-    dealAndSkipKitty,
-    newTable,
-    playRound,
-    seedRandom,
-    tally,
-} from "/src/test/shengji";
-import type { Table } from "/src/test/shengji";
 
-import { Game, baseGame } from "./game";
-import { pointValue } from "./entities";
+import { Game, newGame } from "./game";
 import { handToCards } from "./convert";
 import { analyse } from "/src/shengji/advisor/advisor";
+import { BJ, C, H, S, SJ, cardsHeld, craft, dealAndSkipKitty, newTable, playRound, seedRandom, tally } from "/src/test/shengji";
+import type { Table } from "/src/test/shengji";
+import { Hand, cardKey, totalPoints } from "./entities";
+import type { Card } from "./entities";
 
-const H = (rank: number) => card("hearts", rank);
-const S = (rank: number) => card("spades", rank);
-const C = (rank: number) => card("clubs", rank);
-const SJ = card("jokers", 1);
-const BJ = card("jokers", 2);
-
-describe("initializeGame", () => {
+describe("newGame", () => {
     it("refuses to seat one player twice", () => {
         const players = ["a", "b", "a", "c"];
-        expect(baseGame().initializeGame(players, players)).toBeNull();
+        expect(newGame(players, players)).toBeNull();
     });
 
     it("seats an even number of players from 2 to 8", () => {
         for (const n of [2, 4, 6, 8]) {
-            const game = baseGame();
             const players = Array.from({ length: n }, (_, i) => `p${String(i)}`);
-            expect(game.initializeGame(players, players)).toBe(game);
-            expect(game.getState().players).toEqual(players);
+            expect(newGame(players, players)?.getState().players).toEqual(players);
         }
     });
 
     it("rejects an odd number of players, or none", () => {
         for (const n of [0, 1, 3, 5, 7, 9]) {
             const players = Array.from({ length: n }, (_, i) => `p${String(i)}`);
-            expect(baseGame().initializeGame(players, players)).toBeNull();
+            expect(newGame(players, players)).toBeNull();
         }
     });
 
@@ -84,14 +66,13 @@ describe("initializeGame", () => {
 
     it("gives every player an empty hand", () => {
         const { game, players } = newTable();
-        for (const p of players) {expect(handToCards(game.getHand(p) ?? buildHand([]), null)).toEqual([]);}
+        for (const p of players) {expect(handToCards(game.getHand(p) ?? new Hand(), null)).toEqual([]);}
     });
 
     // `zip` of players and users by index: a short `users` array leaves `username` undefined.
     it("does not validate that users and players line up", () => {
-        const game = baseGame();
-        game.initializeGame(["a", "b"], ["only-one"]);
-        expect(game.getState().info.get("b")?.username).toBeUndefined();
+        const game = newGame(["a", "b"], ["only-one"]);
+        expect(game?.getState().info.get("b")?.username).toBeUndefined();
     });
 });
 
@@ -134,7 +115,7 @@ describe("drawing", () => {
         expect(state.draw).toBe(false);
         expect(state.exchangingKitty).toBe(true);
         expect(state.cardsLeft).toBe(25);
-        for (const p of players) {expect(handToCards(game.getHand(p) ?? buildHand([]), null)).toHaveLength(25);}
+        for (const p of players) {expect(handToCards(game.getHand(p) ?? new Hand(), null)).toHaveLength(25);}
         expect(game.getKitty(players[state.dealer])).toHaveLength(8);
         expect(game.getDeck().draw()).toBeNull();
     });
@@ -186,12 +167,10 @@ describe("drawing", () => {
 
     it("deals 25 each when the first draw starts from a non-zero seat", () => {
         const table = newTable();
-        table.state.round = 2;
-        table.state.dealer = 2;
-        table.state.turn = 2;
+        Object.assign(table.state, { round: 2, dealer: 2, leader: 2, turn: 2 });
         table.game.speedDraw();
         expect(table.state.cardsLeft).toBe(25);
-        expect(handToCards(table.game.getHand("p2") ?? buildHand([]), null)).toHaveLength(25);
+        expect(handToCards(table.game.getHand("p2") ?? new Hand(), null)).toHaveLength(25);
     });
 });
 
@@ -202,7 +181,7 @@ describe("callTrump", () => {
         table = newTable();
     });
 
-    const give = (player: string, cards: ReturnType<typeof card>[]): void => {
+    const give = (player: string, cards: Card[]): void => {
         const hand = table.game.getHand(player);
         for (const c of cards) {hand?.addCard(c);}
     };
@@ -339,13 +318,13 @@ describe("exchangeKitty", () => {
         const dealer = table.players[table.state.dealer];
         const hand = table.game.getHand(dealer);
         const kitty = table.game.getKitty(dealer) ?? [];
-        const give = handToCards(hand ?? buildHand([]), null).slice(0, 2);
+        const give = handToCards(hand ?? new Hand(), null).slice(0, 2);
         const take = kitty.slice(0, 2);
 
         expect(table.game.exchangeKitty(dealer, give, take)).toBe(true);
 
         expect(table.state.exchangingKitty).toBe(false);
-        const after = handToCards(hand ?? buildHand([]), null);
+        const after = handToCards(hand ?? new Hand(), null);
         expect(after).toHaveLength(25);
         expect(table.game.getKitty(dealer)).toHaveLength(8);
         expect(table.game.exchangeKitty(dealer, [], [])).toBe(false); // already done
@@ -354,14 +333,14 @@ describe("exchangeKitty", () => {
     it("moves the exact cards in each direction", () => {
         const table = atKitty();
         const dealer = table.players[table.state.dealer];
-        const handBefore = tally(handToCards(table.game.getHand(dealer) ?? buildHand([]), null));
+        const handBefore = tally(handToCards(table.game.getHand(dealer) ?? new Hand(), null));
         const kittyBefore = tally(table.game.getKitty(dealer) ?? []);
-        const give = handToCards(table.game.getHand(dealer) ?? buildHand([]), null).slice(0, 3);
+        const give = handToCards(table.game.getHand(dealer) ?? new Hand(), null).slice(0, 3);
         const take = (table.game.getKitty(dealer) ?? []).slice(0, 3);
 
         table.game.exchangeKitty(dealer, give, take);
 
-        const handAfter = tally(handToCards(table.game.getHand(dealer) ?? buildHand([]), null));
+        const handAfter = tally(handToCards(table.game.getHand(dealer) ?? new Hand(), null));
         const kittyAfter = tally(table.game.getKitty(dealer) ?? []);
         for (const c of give) {
             handBefore.set(cardKey(c), (handBefore.get(cardKey(c)) ?? 0) - 1);
@@ -381,7 +360,7 @@ describe("exchangeKitty", () => {
         const table = atKitty();
         const dealer = table.players[table.state.dealer];
         const kitty = table.game.getKitty(dealer) ?? [];
-        const give = handToCards(table.game.getHand(dealer) ?? buildHand([]), null).slice(0, 1);
+        const give = handToCards(table.game.getHand(dealer) ?? new Hand(), null).slice(0, 1);
         expect(table.game.exchangeKitty(dealer, give, kitty.slice(0, 2))).toBe(false);
         expect(table.state.exchangingKitty).toBe(true);
     });
@@ -401,7 +380,7 @@ describe("exchangeKitty", () => {
         const dealer = table.players[table.state.dealer];
         const kitty = table.game.getKitty(dealer) ?? [];
         const absent = [...Array.from({ length: 13 }, (_, i) => C(i + 2))].find((c) => !kitty.some((k) => cardKey(k) === cardKey(c)));
-        const give = handToCards(table.game.getHand(dealer) ?? buildHand([]), null).slice(0, 1);
+        const give = handToCards(table.game.getHand(dealer) ?? new Hand(), null).slice(0, 1);
         if (!absent) {return;}
         expect(table.game.exchangeKitty(dealer, give, [absent])).toBe(false);
     });
@@ -532,7 +511,7 @@ describe("trick resolution", () => {
         });
         for (const p of table.players) {
             const c = table.game.getHand(p);
-            const only = handToCards(c ?? buildHand([]), null)[0];
+            const only = handToCards(c ?? new Hand(), null)[0];
             table.game.tryPlay(p, { cards: [only], suit: null });
         }
         expect(table.state.score).toBe(5 + 10 + 10);
@@ -544,7 +523,7 @@ describe("trick resolution", () => {
             overrides: { cardsLeft: 99, attackers: 1 },
         });
         for (const p of table.players) {
-            const only = handToCards(table.game.getHand(p) ?? buildHand([]), null)[0];
+            const only = handToCards(table.game.getHand(p) ?? new Hand(), null)[0];
             table.game.tryPlay(p, { cards: [only], suit: null });
         }
         expect(table.state.winner).toBe(0);
@@ -585,7 +564,7 @@ describe("end of round scoring", () => {
             : [H(14), H(4), H(7), H(5)];
         while (plays.length < seats) {plays.push(H(8));}
 
-        const hands: Record<string, ReturnType<typeof card>[]> = {};
+        const hands: Record<string, Card[]> = {};
         plays.slice(0, seats).forEach((c, i) => {
             hands[`p${String(i)}`] = [c];
         });
@@ -709,7 +688,7 @@ describe("end of round scoring", () => {
             expect(state.cardsLeft).toBe(0);
             expect(state.draw).toBe(true);
             expect(state.exchangingKitty).toBe(false);
-            expect(handToCards(table.game.getHand("p0") ?? buildHand([]), null)).toEqual([]);
+            expect(handToCards(table.game.getHand("p0") ?? new Hand(), null)).toEqual([]);
             expect(table.game.getDeck().unload()).toHaveLength(108);
         });
 
@@ -726,7 +705,6 @@ describe("end of round scoring", () => {
             expect(table.state.turn).toBe(2);
             expect(table.state.leader).toBe(2);
             expect(table.state.winner).toBe(2);
-            expect(table.state.isThrow).toBe(false);
         });
 
         it("also when the attackers win the last trick and the dealer moves one seat", () => {
@@ -808,8 +786,8 @@ describe("serialisation", () => {
 
         expect(copy.getState()).toEqual(table.state);
         for (const p of table.players) {
-            expect(handToCards(copy.getHand(p) ?? buildHand([]), null)).toEqual(
-                handToCards(table.game.getHand(p) ?? buildHand([]), null),
+            expect(handToCards(copy.getHand(p) ?? new Hand(), null)).toEqual(
+                handToCards(table.game.getHand(p) ?? new Hand(), null),
             );
         }
         expect(copy.getKitty(table.players[table.state.dealer])).toEqual(
@@ -854,11 +832,6 @@ describe("serialisation", () => {
     it("throws on text that is not JSON (callers must guard)", () => {
         expect(() => Game.deserializeGame("not json")).toThrow(SyntaxError);
     });
-
-    it("an empty base game is a valid, serialisable shell", () => {
-        const copy = Game.deserializeGame(baseGame().serializeGame());
-        expect(copy?.getState().players).toEqual([]);
-    });
 });
 
 describe("view helpers", () => {
@@ -876,98 +849,40 @@ describe("view helpers", () => {
 describe("simulated rounds (random legal play)", () => {
     const SEEDS = Array.from({ length: 12 }, (_, i) => i + 1);
 
-    function simulate(seed: number): {
-        table: Table;
-        log: ReturnType<typeof playRound>;
-        kitty: ReturnType<typeof card>[];
-        dealt: number;
-        hands: ReturnType<typeof card>[];
-    } {
+    it.each(SEEDS)("seed %i plays out cleanly and leaves a clean table for round 2", (seed) => {
         seedRandom(seed);
         const table = newTable();
-        table.game.speedDraw();
-        const dealer = table.players[table.state.dealer];
-        const kitty = [...(table.game.getKitty(dealer) ?? [])];
+        const { game, state, players } = table;
+        game.speedDraw();
+        const dealer = players[state.dealer];
+        const kitty = [...(game.getKitty(dealer) ?? [])];
         const hands = cardsHeld(table);
-        table.game.exchangeKitty(dealer, [], []);
+        expect(hands).toHaveLength(100);
+
+        game.exchangeKitty(dealer, [], []);
         const log = playRound(table, new RNG(seed * 7919));
-        return { table, log, kitty, dealt: hands.length, hands };
-    }
 
-    it("the engine never rejects a move the validator enumerated", () => {
-        for (const seed of SEEDS) {
-            const { log } = simulate(seed);
-            expect(log.rejected, `seed ${String(seed)}`).toBe(0);
-        }
-    });
+        // the engine never rejects a move the validator enumerated
+        expect(log.rejected).toBe(0);
+        expect(log.plays % 4).toBe(0);
+        expect(log.plays).toBeLessThanOrEqual(100);
+        expect(log.plays).toBeGreaterThanOrEqual(4);
 
-    it("a 4-player round deals 100 cards and takes between 1 and 25 tricks", () => {
-        for (const seed of SEEDS) {
-            const { log, dealt } = simulate(seed);
-            expect(dealt).toBe(100);
-            expect(log.plays % 4).toBe(0);
-            expect(log.plays).toBeLessThanOrEqual(100);
-            expect(log.plays).toBeGreaterThanOrEqual(4);
-        }
-    });
+        // every dealt card is played exactly once, and every point of the pack is counted
+        expect(log.played).toHaveLength(100);
+        expect([...tally(log.played)].sort()).toEqual([...tally(hands)].sort());
+        expect(totalPoints(log.played) + totalPoints(kitty)).toBe(200);
 
-    it("every dealt card is played exactly once", () => {
-        for (const seed of SEEDS) {
-            const { table, log, hands } = simulate(seed);
-            expect(table.state.round).toBe(2);
-            expect(log.played).toHaveLength(100);
-            expect([...tally(log.played)].sort()).toEqual([...tally(hands)].sort());
-        }
-    });
+        // round 2 begins with the new dealer to draw
+        expect(state).toMatchObject({ round: 2, draw: true, exchangingKitty: false, score: 0, cardsLeft: 0, points: 0 });
+        expect(cardsHeld(table)).toHaveLength(0);
+        expect([1, 2]).toContain(state.dealer);
+        expect(state.trump.rank).toBeGreaterThanOrEqual(2);
+        expect(state.turn).toBe(state.dealer);
 
-    it("the points played plus the kitty add up to the 200 in the pack", () => {
-        for (const seed of SEEDS) {
-            const { log, kitty } = simulate(seed);
-            const played = log.played.reduce((a, c) => a + pointValue(c), 0);
-            const kittyTotal = kitty.reduce((a, c) => a + pointValue(c), 0);
-            expect(played + kittyTotal, `seed ${String(seed)}`).toBe(200);
-        }
-    });
-
-    it("leaves a clean table for round 2", () => {
-        for (const seed of SEEDS) {
-            const { table } = simulate(seed);
-            expect(table.state).toMatchObject({ round: 2, draw: true, exchangingKitty: false, score: 0, cardsLeft: 0, points: 0 });
-            expect(cardsHeld(table)).toHaveLength(0);
-        }
-    });
-
-    it("the dealer advances by 1 or 2 seats and the rank by at least 1", () => {
-        for (const seed of SEEDS) {
-            const { table } = simulate(seed);
-            expect([1, 2]).toContain(table.state.dealer);
-            expect(table.state.trump.rank).toBeGreaterThanOrEqual(2);
-        }
-    });
-
-    it("round 2 begins with the new dealer to draw", () => {
-        for (const seed of SEEDS) {
-            const { table } = simulate(seed);
-            expect(table.state.turn, `seed ${String(seed)}`).toBe(table.state.dealer);
-        }
-    });
-
-    it("after round 1 every player is dealt exactly 25 cards", () => {
-        for (const seed of SEEDS) {
-            const { table } = simulate(seed);
-            table.game.speedDraw();
-            for (const p of table.players) {
-                expect(handToCards(table.game.getHand(p) ?? buildHand([]), null), `seed ${String(seed)}`).toHaveLength(25);
-            }
-        }
-    });
-
-    it("after round 1 the kitty is exactly 8 cards", () => {
-        for (const seed of SEEDS) {
-            const { table } = simulate(seed);
-            table.game.speedDraw();
-            expect(table.game.getKitty(table.players[table.state.dealer])).toHaveLength(8);
-        }
+        game.speedDraw();
+        for (const p of players) {expect(handToCards(game.getHand(p) ?? new Hand(), null)).toHaveLength(25);}
+        expect(game.getKitty(players[state.dealer])).toHaveLength(8);
     });
 });
 
@@ -996,7 +911,7 @@ describe("several rounds in a row", () => {
             table.game.speedDraw();
 
             for (const p of table.players) {
-                expect(handToCards(table.game.getHand(p) ?? buildHand([]), null), `round ${String(round)} hand of ${p}`).toHaveLength(per);
+                expect(handToCards(table.game.getHand(p) ?? new Hand(), null), `round ${String(round)} hand of ${p}`).toHaveLength(per);
             }
             const dealer = table.players[table.state.dealer];
             expect(table.game.getKitty(dealer), `round ${String(round)} kitty`).toHaveLength(kittySize);
@@ -1078,7 +993,7 @@ describe("several rounds in a row", () => {
             while (table.state.round === startRound && !isOver(table)) {
                 const { state, game, players } = table;
                 const player = players[state.turn];
-                const hand = handToCards(game.getHand(player) ?? buildHand([]), state.trump);
+                const hand = handToCards(game.getHand(player) ?? new Hand(), state.trump);
                 const trick = players
                     .map((_, i) => state.info.get(players[(state.leader + i) % 4])?.play?.cards ?? [])
                     .slice(0, (state.turn - state.leader + 4) % 4)

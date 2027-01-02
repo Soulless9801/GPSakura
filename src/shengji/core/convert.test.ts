@@ -2,19 +2,15 @@ import { describe, expect, it } from "vitest";
 
 import {
     cardToString,
-    cardsToString,
     handToCards,
     handToString,
     playToString,
-    pointValue,
     trumpToCard,
     trumpToString,
-    validateCard,
 } from "./convert";
+import { BJ, S, card } from "/src/test/shengji";
 import { Hand } from "./entities";
-import type { Card, Rank, Suit, Trump } from "./entities";
-
-const card = (suit: Suit, rank: number): Card => ({ suit, rank: rank as Rank });
+import type { Trump } from "./entities";
 
 describe("cardToString", () => {
     it("uses suit glyphs and face letters", () => {
@@ -32,15 +28,12 @@ describe("cardToString", () => {
     });
 });
 
-describe("cardsToString / playToString", () => {
+describe("playToString", () => {
     it("formats a bracketed, comma-separated list", () => {
-        const cards = [card("spades", 14), card("jokers", 2)];
-        expect(cardsToString(cards)).toBe("[A♠, BJ]");
-        expect(playToString({ cards, suit: null })).toBe("[A♠, BJ]");
+        expect(playToString({ cards: [S(14), BJ], suit: null })).toBe("[A♠, BJ]");
     });
 
     it("formats an empty list", () => {
-        expect(cardsToString([])).toBe("[]");
         expect(playToString({ cards: [], suit: null })).toBe("[]");
     });
 });
@@ -61,39 +54,20 @@ describe("trumpToString / trumpToCard", () => {
     });
 });
 
-describe("validateCard / pointValue (duplicated from entities)", () => {
-    it("agree with the entity versions", async () => {
-        const entities = await import("./entities");
-        for (const suit of ["spades", "hearts", "diamonds", "clubs", "jokers"] as Suit[]) {
-            for (let rank = 0; rank <= 15; rank++) {
-                const c = card(suit, rank);
-                expect(validateCard(c)).toBe(entities.validateCard(c));
-                expect(pointValue(c)).toBe(entities.pointValue(c));
-            }
-        }
-    });
-});
-
 describe("handToCards / handToString", () => {
-    function build(...cards: Card[]): Hand {
-        const hand = new Hand();
-        for (const c of cards) {hand.addCard(c);}
-        return hand;
-    }
-
     it("expands counts into repeated cards", () => {
-        const hand = build(card("hearts", 5), card("hearts", 5), card("clubs", 3));
+        const hand = new Hand([card("hearts", 5), card("hearts", 5), card("clubs", 3)]);
         expect(handToCards(hand, null)).toHaveLength(3);
     });
 
     it("returns cards weakest-first (ascending), grouped by suit when there is no trump", () => {
-        const hand = build(card("spades", 9), card("hearts", 9), card("diamonds", 9), card("clubs", 9));
+        const hand = new Hand([card("spades", 9), card("hearts", 9), card("diamonds", 9), card("clubs", 9)]);
         expect(handToCards(hand, null).map((c) => c.suit)).toEqual(["diamonds", "clubs", "hearts", "spades"]);
     });
 
     it("orders by trump when a trump is given", () => {
         const trump: Trump = { suit: "spades", rank: 2 };
-        const hand = build(card("spades", 14), card("jokers", 2), card("hearts", 2), card("hearts", 14));
+        const hand = new Hand([card("spades", 14), card("jokers", 2), card("hearts", 2), card("hearts", 14)]);
         expect(handToCards(hand, trump)).toEqual([
             card("hearts", 14),
             card("spades", 14),
@@ -103,7 +77,7 @@ describe("handToCards / handToString", () => {
     });
 
     it("renders as a string in the same order", () => {
-        const hand = build(card("hearts", 14), card("hearts", 3));
+        const hand = new Hand([card("hearts", 14), card("hearts", 3)]);
         expect(handToString(hand, null)).toBe("[3♥, A♥]");
     });
 

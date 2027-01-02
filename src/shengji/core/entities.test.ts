@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
-
-import { Deck, Hand, pointValue, validateCard } from "./entities";
-import type { Card, Rank, Suit } from "./entities";
-
-const card = (suit: Suit, rank: number): Card => ({ suit, rank: rank as Rank });
+import { C, H, S, card } from "/src/test/shengji";
+import { ALL_CARDS, Hand, pointValue, totalPoints, validateCard } from "./entities";
+import type { Rank, Suit } from "./entities";
 
 describe("pointValue", () => {
     it("scores 5 as five, 10 and K as ten, everything else as zero", () => {
@@ -15,11 +13,10 @@ describe("pointValue", () => {
         }
     });
 
-    it("the whole 54-card deck is worth 100 points", () => {
-        let total = 0;
-        const deck = new Deck(1, 1);
-        for (let c = deck.draw(); c; c = deck.draw()) {total += pointValue(c);}
-        expect(total).toBe(100);
+    it("totalPoints adds them up: one pack of 54 cards is worth 100", () => {
+        expect(totalPoints([H(5), H(10), S(13), C(3)])).toBe(25);
+        expect(totalPoints([])).toBe(0);
+        expect(totalPoints(ALL_CARDS)).toBe(100);
     });
 
     // Rank 5 of the "jokers" suit does not exist, but rank 1/2 jokers must never score.
@@ -44,9 +41,7 @@ describe("Hand", () => {
     });
 
     it("counts duplicates independently per suit and rank", () => {
-        const hand = new Hand();
-        hand.addCard(card("spades", 7));
-        hand.addCard(card("spades", 7));
+        const hand = new Hand([card("spades", 7), card("spades", 7)]);
         hand.addCard(card("hearts", 7));
         expect(hand.countCard(card("spades", 7))).toBe(2);
         expect(hand.countCard(card("hearts", 7))).toBe(1);

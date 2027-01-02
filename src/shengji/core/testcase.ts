@@ -1,6 +1,7 @@
 import * as SJComp from "/src/shengji/core/comparison"
 
-import { Deck, Hand, validateCard } from "/src/shengji/core/entities";
+import { PLAY_SUITS } from "/src/entities/card";
+import { ALL_CARDS, Deck, Hand } from "/src/shengji/core/entities";
 
 import RNG from '/src/entities/rng';
 
@@ -14,31 +15,24 @@ export interface TestCase {
     trump: Trump;
 }
 
-const PLAIN_SUITS: Suit[] = ["spades", "hearts", "diamonds", "clubs"];
-const RANKS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] as Rank[];
-
-const CARDS: Card[] = [...PLAIN_SUITS, "jokers" as Suit]
-    .flatMap((suit) => RANKS.map((rank) => ({ suit, rank })))
-    .filter(validateCard);
-
 // GENERATION
 
 /** A plain suit and a real rank (2 to 14, never a joker's rank). */
 function randomTrump(rng: RNG): Trump {
-    return { suit: rng.pick(PLAIN_SUITS), rank: rng.int(2, 14) as Rank };
+    return { suit: rng.pick(PLAY_SUITS), rank: rng.int(2, 14) as Rank };
 }
 
 /** One to three copies of a card, from the given suit if there is one. */
 function randomSet(rng: RNG, suit: Suit | null): Card[] {
     const roll = rng.next();
     const copies = roll > 0.5 ? 3 : roll > 0.2 ? 2 : 1;
-    const card = rng.pick(CARDS.filter((c) => suit === null || c.suit === suit));
+    const card = rng.pick(ALL_CARDS.filter((c) => suit === null || c.suit === suit));
     return Array<Card>(copies).fill(card);
 }
 
 /** A card one position higher, or null at the top of the line. Off-suit trump-rank cards share a position, so there can be a choice. */
 function nextCard(rng: RNG, card: Card, trump: Trump): Card | null {
-    const next = CARDS.filter((c) => SJComp.isCardNext(c, card, trump));
+    const next = ALL_CARDS.filter((c) => SJComp.isCardNext(c, card, trump));
     return next.length > 0 ? rng.pick(next) : null;
 }
 
@@ -76,11 +70,10 @@ function randomFollowPlay(rng: RNG, ilead: SJComp.IPlay, trump: Trump): { play: 
         play.cards.push(...set);
         last = set[0];
     }
-    while (play.cards.length < ilead.play.cards.length) {play.cards.push(rng.pick(CARDS));}
+    while (play.cards.length < ilead.play.cards.length) {play.cards.push(rng.pick(ALL_CARDS));}
 
     // the hand is the play and eight more cards, some of them several times
-    const hand = new Hand();
-    for (const card of play.cards) {hand.addCard(card);}
+    const hand = new Hand(play.cards);
     const deck = new Deck(1, rng.int(1, 1_000_000));
     for (let i = 0; i < 8; i++) {
         const card = deck.draw();
