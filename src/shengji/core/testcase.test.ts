@@ -95,7 +95,7 @@ describe("genTestCase", () => {
             }
         }
         expect(suits.size).toBeGreaterThan(1);
-    });
+    }, 30_000); // over the usual 5 s limit when coverage is measured
 
     it("the information blocks describe the same cards as the plays", () => {
         const t = at(1_650_000_000_000);
