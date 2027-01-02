@@ -186,7 +186,7 @@ describe("following", () => {
         }
 
         for (const [name, count] of Object.entries(seen)) {expect(count, name).toBeGreaterThan(1000);}
-    }, 30_000); // 2 s alone, but over the usual 5 s limit on a busy computer
+    });
 });
 
 describe("winning", () => {
@@ -426,6 +426,9 @@ describe("any number of decks and players", () => {
 });
 
 describe("the advisor on large hands", () => {
+    /** milliseconds: far over the usual 0.1 s, so that only a search that grows out of hand fails, not a slow computer */
+    const QUICK = 5000;
+
     /** how long the slowest answer took, in milliseconds */
     function timeAdvice(lead: Card[], hand: Card[], trump: Trump): number {
         const started = performance.now();
@@ -435,7 +438,7 @@ describe("the advisor on large hands", () => {
         return performance.now() - started;
     }
 
-    it("answers any lead in under a second with 8 decks and 50 cards each", () => {
+    it("answers any lead quickly with 8 decks and 50 cards each", () => {
         const rng = new RNG(4242);
         let slowest = 0;
         for (let i = 0; i < 80; i++) {
@@ -463,7 +466,7 @@ describe("the advisor on large hands", () => {
         const pairs = ["C", "D", "S"].flatMap((suit) => [3, 4, 6, 7, 9, 10, 12, 13].map((rank) => `${suit}${String(rank)}x2`)).join(" ");
         slowest = Math.max(slowest, timeAdvice(cards(quads), cards(`${pairs} SJx2`), S2));
 
-        expect(slowest).toBeLessThan(1000);
+        expect(slowest).toBeLessThan(QUICK);
     });
 
     it("quickly sees that sets of many sizes do not fit, with 34 decks", () => {
@@ -471,7 +474,7 @@ describe("the advisor on large hands", () => {
         const play = `${Array.from({ length: 10 }, (_, i) => `S${String(i + 3)}x34`).join(" ")} SJx2`;
         const started = performance.now();
         expect(SJComp.isPlayBigger(playInfo(cards(play), S2), playInfo(cards(lead), S2), S2)).toBe(false);
-        expect(performance.now() - started).toBeLessThan(1000);
+        expect(performance.now() - started).toBeLessThan(QUICK);
     });
 
     it("offers the strongest reply as well as the cheapest when it has to build them", () => {

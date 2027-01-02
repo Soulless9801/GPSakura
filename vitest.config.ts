@@ -6,6 +6,9 @@ export default mergeConfig(viteConfig, defineConfig({
     environment: 'node', // component tests opt in to jsdom with `// @vitest-environment jsdom`
     setupFiles: ['src/test/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}', 'netlify/**/*.test.ts', 'test/**/*.test.ts'],
+    // Only there to stop a hung test: CI measures coverage on slow machines, where the random
+    // tests of the card games can take many times longer than on a laptop.
+    testTimeout: 60_000,
     restoreMocks: true,
     unstubGlobals: true,
     unstubEnvs: true,

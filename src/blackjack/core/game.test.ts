@@ -243,7 +243,7 @@ describe("winner determination", () => {
             const d = newGame(fresh(s));
             d.playerStand();
             return d.getDealerHand().getHandValue() === 21;
-        }, 200_000);
+        });
         const game = newGame(fresh(seed));
         game.playerStand();
         expect(game.checkWinner()).toBe("tie");
