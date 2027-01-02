@@ -6,9 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import * as firebase from 'firebase/app';
-import * as fireStore from 'firebase/firestore';
+import * as fireStore from 'firebase/firestore/lite'; // one read per request needs no realtime connection
 
-import { errorJSON, successJSON } from './data/json.ts';
+import { errorJSON, errorMessage, successJSON } from './data/json.ts';
 
 export const firebaseConfig = {
     get apiKey() { return process.env.FIREBASE_API_KEY; },
@@ -31,24 +31,7 @@ export default async function handler(request: Request): Promise<Response> {
         return errorJSON("Invalid JSON", 400);
     }
 
-    let firebaseApp;
-
-    if (!firebase.getApps().length) {
-        const cfg = {
-            apiKey: firebaseConfig.apiKey,
-            authDomain: firebaseConfig.authDomain,
-            databaseURL: firebaseConfig.databaseURL,
-            projectId: firebaseConfig.projectId,
-            storageBucket: firebaseConfig.storageBucket,
-            messagingSenderId: firebaseConfig.messagingSenderId,
-            appId: firebaseConfig.appId,
-            measurementId: firebaseConfig.measurementId,
-        };
-        firebaseApp = firebase.initializeApp(cfg);
-    }
-    else {
-        firebaseApp = firebase.getApp();
-    }
+    const firebaseApp = firebase.getApps().length ? firebase.getApp() : firebase.initializeApp({ ...firebaseConfig });
 
     const col : string = String(body.col || "").trim();
     const loc : string = String(body.loc || "").trim();
@@ -60,21 +43,14 @@ export default async function handler(request: Request): Promise<Response> {
 
         const db = fireStore.getFirestore(firebaseApp);
 
-        const q = fireStore.query(fireStore.collection(db, col));
-
-        const snap = await fireStore.getDocs(q);
+        const snap = await fireStore.getDocs(fireStore.collection(db, col));
 
         if (snap.empty) {throw new Error();}
 
-        collection = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-        
-        collection.map((doc: Record<string, string | number | boolean | null | fireStore.Timestamp>) => {
-            Object.keys(doc).forEach((key) => {
-                if (doc[key] instanceof fireStore.Timestamp){
-                    doc[key] = doc[key].toDate().toISOString();
-                }
-            });
-        });
+        collection = snap.docs.map((doc) => Object.fromEntries(
+            Object.entries<unknown>({ id: doc.id, ...doc.data() }).map(([key, value]) =>
+                [key, value instanceof fireStore.Timestamp ? value.toDate().toISOString() : value]),
+        ));
 
     } catch {
         // `loc` names a file in the data directory. Allow only a bare name so it cannot
@@ -86,8 +62,7 @@ export default async function handler(request: Request): Promise<Response> {
             collection = JSON.parse(fs.readFileSync(filePath, 'utf8'));
             // Timestamps should already be in ISO format
         } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            return errorJSON(`firebase-collection-query: Error fetching collection from Firestore and local fallback: ${message}`, 500);
+            return errorJSON(`firebase-collection-query: Error fetching collection from Firestore and local fallback: ${errorMessage(error)}`, 500);
         }   
     }
 

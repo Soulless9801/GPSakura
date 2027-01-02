@@ -19,7 +19,6 @@ const fb = vi.hoisted(() => {
         getApp: vi.fn(() => ({ name: "existing" })),
         getFirestore: vi.fn(() => ({ db: true })),
         collection: vi.fn((_db: unknown, name: string) => ({ collection: name })),
-        query: vi.fn((c: unknown) => c),
         getDocs: vi.fn(),
     };
 });
@@ -29,11 +28,10 @@ vi.mock("firebase/app", () => ({
     initializeApp: fb.initializeApp,
     getApp: fb.getApp,
 }));
-vi.mock("firebase/firestore", () => ({
+vi.mock("firebase/firestore/lite", () => ({
     Timestamp: fb.Timestamp,
     getFirestore: fb.getFirestore,
     collection: fb.collection,
-    query: fb.query,
     getDocs: fb.getDocs,
 }));
 

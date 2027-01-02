@@ -145,16 +145,6 @@ describe("verify helpers", () => {
             expect(calls).toHaveLength(0);
         });
 
-        it("forceNew skips reuse even when the stored identity is valid", async () => {
-            storage.setItem("id", "old");
-            storage.setItem("sig", "old-sig");
-
-            const identity = await getIdentity("id", "sig", gen, true);
-
-            expect(calls).toHaveLength(0);
-            expect(identity).toEqual(fresh);
-        });
-
         it("returns null and stores nothing when the generator yields nothing", async () => {
             expect(await getIdentity("id", "sig", () => Promise.resolve(null))).toBeNull();
             expect(storage.getItem("id")).toBeNull();

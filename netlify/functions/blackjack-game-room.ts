@@ -13,9 +13,9 @@ import { drizzle } from "drizzle-orm/neon-http";
 import { neon } from "@neondatabase/serverless";
 import { games, players } from "../../db/schema";
 
-import { Deck } from "../../src/blackjack/core/entities";
 import * as BJGame from "../../src/blackjack/core/game";
-import { PLAY_SUITS, RANKS } from "../../src/entities/card";
+import { ALL_CARDS } from "../../src/entities/card";
+import type { Card } from "../../src/entities/card";
 
 import { errorJSON, errorMessage, successJSON } from './data/json.ts';
 
@@ -23,25 +23,18 @@ const db = drizzle(neon(process.env.NEON_DATABASE_URL ?? ""));
 
 type GameRow = typeof games.$inferSelect;
 
-type RequestValue = string | number | boolean | null | RequestValue[] | { [key: string]: RequestValue };
-type RequestRecord = Record<string, RequestValue | undefined>;
-
-function isRecord(value: object): value is RequestRecord {
-    return typeof value === "object" && value !== null;
-}
-
 // A hand is stored as its seed and card counts, and its deck is shuffled again for every request.
 // The order depends on the server's secret as well: with the seed alone to go by, a player could
 // try every seed in the browser until one fits the cards on the table, and read the hidden ones.
-export function shuffledDeck(seed: number): Deck {
-    const cards = PLAY_SUITS.flatMap(suit => RANKS.map(rank => ({ suit, rank })));
+export function shuffledDeck(seed: number): Card[] {
+    const cards = ALL_CARDS.filter(card => card.suit !== "jokers");
     for (let i = cards.length - 1; i > 0; i--) {
         // the prefix keeps this apart from the signature of any client id
         const random = parseInt(sign(`blackjack-deck:${String(seed)}:${String(i)}`).slice(0, 8), 16);
         const j = random % (i + 1);
         [cards[i], cards[j]] = [cards[j], cards[i]];
     }
-    return Deck.deserialize({ cards, seed });
+    return cards;
 }
 
 const toGame = (row: GameRow): BJGame.Game => new BJGame.Game(row, shuffledDeck(row.deck_seed));
@@ -63,9 +56,8 @@ export default async function handler(request: Request): Promise<Response> {
 
         const action : string = String(body.action || "").trim();
         const roomId : number = Number(body.roomId || 0);
-        const payload : RequestRecord = isRecord(body.payload) ? body.payload : {};
 
-        if (isNaN(clientId) || !Number.isInteger(clientId) || clientId <= 0) {return errorJSON("Invalid clientId");}
+        if (!Number.isInteger(clientId) || clientId <= 0) {return errorJSON("Invalid clientId");}
         if (!signature || !verify(identityClientId, signature)) {return errorJSON("Invalid signature", 403);}
 
         // Note: verification of signature ensures this is a valid identity from our system
@@ -73,12 +65,8 @@ export default async function handler(request: Request): Promise<Response> {
         // for IDs (create-session.ts), ensuring proper session security
 
         async function getMoney() {
-            return db
-                .select({ money: players.money })
-                .from(players)
-                .where(eq(players.id, clientId))
-                .limit(1)
-                .then(rows => (rows.length > 0) ? rows[0].money : null);
+            const rows = await db.select({ money: players.money }).from(players).where(eq(players.id, clientId)).limit(1);
+            return rows.length > 0 ? rows[0].money : null;
         }
 
         if (action === "money") {
@@ -98,39 +86,12 @@ export default async function handler(request: Request): Promise<Response> {
 
         // helper function to get the hand named in the request
         async function getGame() {
+            if (!Number.isInteger(roomId) || roomId <= 0) {return errorJSON("Game not found", 404);}
 
-            if (isNaN(roomId) || !Number.isInteger(roomId) || roomId <= 0) {
-                // Invalid roomId - should return 404 "Game not found"
-                return errorJSON("Game not found", 404);
-            }
-
-            const row = await db
-                .select()
-                .from(games)
-                .where(and(eq(games.id, roomId), eq(games.player_id, clientId)))
-                .limit(1);
-            
-            const gameRow : GameRow | null = (row.length > 0) ? row[0] : null;
-            if (!gameRow) {
-                // Check if the roomId actually exists in the database at all
-                // If it does exist but doesn't belong to the user, it's cross-user access - return 403
-                // If it doesn't exist at all, return 404 "Game not found"  
-                const existsInDb = await db
-                    .select({ id: games.id })
-                    .from(games)
-                    .where(eq(games.id, roomId))
-                    .limit(1);
-                
-                if (existsInDb.length > 0) {
-                    // Game exists but doesn't belong to the current user - cross-user access attempt  
-                    return errorJSON("Invalid signature", 403);
-                } else {
-                    // Game doesn't exist at all - invalid room ID
-                    return errorJSON("Game not found", 404);
-                }
-            }
-
-            return gameRow;
+            const rows = await db.select().from(games).where(eq(games.id, roomId)).limit(1);
+            if (rows.length === 0) {return errorJSON("Game not found", 404);}
+            if (rows[0].player_id !== clientId) {return errorJSON("Invalid signature", 403);}
+            return rows[0];
         }
 
         // Save a hand that has been played on, and pay for it if it is over. Both happen in one
@@ -139,7 +100,6 @@ export default async function handler(request: Request): Promise<Response> {
         async function saveGame(loaded: GameRow, game: BJGame.Game) : Promise<number | null> {
 
             const over : boolean = game.checkOver();
-            game.setSettled(over);
 
             // a tie is a push: the bet is returned, so the balance does not move
             const winnings = { player: loaded.bet_amount, dealer: -loaded.bet_amount, tie: 0 };
@@ -147,7 +107,7 @@ export default async function handler(request: Request): Promise<Response> {
 
             const saved = db.$with("saved").as(db
                 .update(games)
-                .set(game.getGameData())
+                .set({ ...game.getGameData(), settled: over })
                 .where(and(
                     eq(games.id, loaded.id),
                     eq(games.settled, false),
@@ -178,7 +138,7 @@ export default async function handler(request: Request): Promise<Response> {
 
         if (action === "start") { // ACTION: START GAME
 
-            const bet : number = Number(payload.bet_amount);
+            const bet : number = Number(body.payload?.bet_amount);
 
             if (isNaN(bet) || bet < MIN_BET) {return errorJSON("Invalid bet amount");}
 
@@ -223,13 +183,13 @@ export default async function handler(request: Request): Promise<Response> {
 
         if (action === "hit" || action === "stand") { // ACTION: HIT OR STAND
 
-            const loaded = await getGame();
+            const [loaded, money] = await Promise.all([getGame(), getMoney()]);
             if (loaded instanceof Response) {return loaded;}
 
             const game : BJGame.Game = toGame(loaded);
             const played : boolean = action === "hit" ? game.playerHit() : game.playerStand();
             if (!played) {return errorJSON(`Player ${action} failed`);}
-            if (await getMoney() === null) {return errorJSON("Player not found");}
+            if (money === null) {return errorJSON("Player not found");}
 
             const balance = await saveGame(loaded, game);
             if (balance === null) {return errorJSON("The hand has changed", 409);}

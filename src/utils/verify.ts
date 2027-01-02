@@ -1,3 +1,4 @@
+import { postFunction } from "/src/services/request";
 import { deserialize } from "/src/utils/serial";
 
 export interface Identity {
@@ -7,13 +8,7 @@ export interface Identity {
 
 // ask the server to mint a fresh, signed identity (Shengji players)
 export async function issueIdentity(): Promise<Identity | null> {
-    const res = await fetch("/.netlify/functions/create-session", {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ action: "issue" }),
-    });
+    const res = await postFunction("create-session", { action: "issue" });
     if (!res.ok) {return null;}
 
     const data = await res.text();
@@ -35,23 +30,13 @@ export async function getIdentity(...args: Parameters<typeof findIdentity>): Pro
 }
 
 // reuse the stored identity while the server still accepts it, otherwise get a new one from `gen`
-async function findIdentity(clientIdLoc: string, sigLoc: string, gen: () => Promise<Identity | null>, forceNew: boolean = false): Promise<Identity | null> {
+async function findIdentity(clientIdLoc: string, sigLoc: string, gen: () => Promise<Identity | null>): Promise<Identity | null> {
 
     const clientId = localStorage.getItem(clientIdLoc);
     const signature = localStorage.getItem(sigLoc);
 
-    if (clientId && signature && !forceNew) {
-        const ver = await fetch("/.netlify/functions/create-session", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-                action: "verify",
-                clientId,
-                signature,
-            }),
-        });
+    if (clientId && signature) {
+        const ver = await postFunction("create-session", { action: "verify", clientId, signature });
 
         // A throttled or unavailable verifier has not invalidated this identity.
         // Preserve it and avoid amplifying the failure with another issuance/DB write.

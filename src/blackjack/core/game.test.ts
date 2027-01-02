@@ -1,26 +1,22 @@
 import { describe, expect, it } from "vitest";
 
-import { Deck, Hand } from "./entities";
+import RNG from "/src/entities/rng";
+import { ALL_CARDS } from "/src/entities/card";
+
+import { Hand } from "./entities";
 import type { Card, Rank } from "./entities";
 import { Game } from "./game";
 import type { GameData } from "./game";
 
-/** any deck will do here; the one the server deals from has its own tests */
-const newGame = (data: GameData): Game => new Game(data, new Deck(1, data.deck_seed));
+/** any shuffle will do here; the one the server deals from has its own tests */
+const deckOf = (seed: number): Card[] => new RNG(seed).shuffle(ALL_CARDS.filter((card) => card.suit !== "jokers"));
 
-const fresh = (seed: number, extra: Partial<GameData> = {}): GameData => ({
-    player_cards: 2,
-    dealer_cards: 1,
-    deck_seed: seed,
-    bet_amount: 10,
-    settled: false,
-    ...extra,
-});
+const newGame = (seed: number, data: GameData = { player_cards: 2, dealer_cards: 1 }): Game => new Game(data, deckOf(seed));
 
 /** First seed in [1, limit) whose fresh deal satisfies `pred`. */
 function findSeed(pred: (game: Game, seed: number) => boolean, limit = 20_000): number {
     for (let seed = 1; seed < limit; seed++) {
-        if (pred(newGame(fresh(seed)), seed)) {return seed;}
+        if (pred(newGame(seed), seed)) {return seed;}
     }
     throw new Error("no seed found for predicate");
 }
@@ -30,73 +26,37 @@ function cardsOf(game: Game): { player: Card[]; dealer: Card[] } {
 }
 
 /** The game as the server rebuilds it from the stored row. */
-const reload = (game: Game): Game => newGame(game.getGameData());
+const reload = (game: Game, seed: number): Game => newGame(seed, game.getGameData());
 
 describe("dealing", () => {
     it("deals the dealer's up-card, then the hole card, then the player two cards", () => {
-        const deck = new Deck(1, 123);
-        const up = deck.draw();
-        deck.draw(); // hole card, hidden
-        const p1 = deck.draw();
-        const p2 = deck.draw();
+        const [p2, p1, , up] = deckOf(123).slice(-4); // dealt from the end; the gap is the hidden hole card
 
-        const { player, dealer } = cardsOf(newGame(fresh(123)));
+        const { player, dealer } = cardsOf(newGame(123));
 
         expect(dealer).toEqual([up]);
         expect(player).toEqual([p1, p2]);
     });
 
     it("hides the hole card until the player stands", () => {
-        const game = newGame(fresh(5));
+        const game = newGame(5);
         expect(game.getDealerHand().getCardCount()).toBe(1);
         expect(game.getGameData().dealer_cards).toBe(1);
     });
 
-    it("exposes the stored bet and settled flag", () => {
-        const game = newGame(fresh(5, { bet_amount: 42.5, settled: true }));
-        expect(game.getBetAmount()).toBe(42.5);
-        expect(game.isSettled()).toBe(true);
-        expect(newGame(fresh(5)).isSettled()).toBe(false);
-    });
-
-    it("treats a missing settled flag as false", () => {
-        const data = { ...fresh(5) } as Partial<GameData>;
-        delete data.settled;
-        expect(newGame(data as GameData).isSettled()).toBe(false);
-    });
-
-    it("setSettled() flips the flag and is reflected in the saved data", () => {
-        const game = newGame(fresh(5));
-        game.setSettled(true);
-        expect(game.isSettled()).toBe(true);
-        expect(game.getGameData().settled).toBe(true);
-    });
-
-    it("saves exactly what it needs to be rebuilt", () => {
-        const game = newGame(fresh(321, { bet_amount: 7 }));
-        expect(game.getGameData()).toEqual({
-            player_cards: 2,
-            dealer_cards: 1,
-            deck_seed: 321,
-            bet_amount: 7,
-            settled: false,
-        });
-    });
-
-    it("uses a single 52-card shoe (jokers are skipped)", () => {
-        const game = newGame(fresh(9));
-        expect(game.getDeck().getSeed()).toBe(9);
+    it("does not touch the deck it is given", () => {
+        const deck = deckOf(9);
+        new Game({ player_cards: 2, dealer_cards: 1 }, deck).playerStand();
+        expect(deck).toEqual(deckOf(9));
     });
 });
 
 describe("playing a hand", () => {
     it("hit() deals the next card from the shoe", () => {
         const seed = findSeed((g) => g.getPlayerHand().getHandValue() < 12);
-        const game = newGame(fresh(seed));
+        const game = newGame(seed);
 
-        const deck = new Deck(1, seed);
-        for (let i = 0; i < 4; i++) {deck.draw();}
-        const expected = deck.draw();
+        const expected = deckOf(seed).slice(-5)[0];
 
         expect(game.playerHit()).toBe(true);
         expect(game.getPlayerHand().getCards()[2]).toEqual(expected);
@@ -105,7 +65,7 @@ describe("playing a hand", () => {
 
     it("stand() reveals the hole card and lets the dealer play out", () => {
         const seed = findSeed((g) => g.getPlayerHand().getHandValue() <= 16);
-        const game = newGame(fresh(seed));
+        const game = newGame(seed);
 
         expect(game.playerStand()).toBe(true);
 
@@ -116,7 +76,7 @@ describe("playing a hand", () => {
 
     it("the dealer draws to 17 and then stands", () => {
         for (let seed = 1; seed < 500; seed++) {
-            const game = newGame(fresh(seed));
+            const game = newGame(seed);
             if (game.getPlayerHand().getHandValue() > 21) {continue;}
             game.playerStand();
             const value = game.getDealerHand().getHandValue();
@@ -125,8 +85,8 @@ describe("playing a hand", () => {
     });
 
     it("the dealer stands on soft 17", () => {
-        const seed = findSeed((g) => {
-            const d = newGame(fresh(g.getGameData().deck_seed));
+        const seed = findSeed((_, s) => {
+            const d = newGame(s);
             d.playerStand();
             const cards = d.getDealerHand().getCards();
             return (
@@ -135,7 +95,7 @@ describe("playing a hand", () => {
                 d.getDealerHand().getHandValue() === 17
             );
         });
-        const game = newGame(fresh(seed));
+        const game = newGame(seed);
         game.playerStand();
         expect(game.getDealerHand().getCardCount()).toBe(2);
     });
@@ -143,7 +103,7 @@ describe("playing a hand", () => {
     it("the dealer keeps drawing while the total is 16 or less", () => {
         let sawDraw = false;
         for (let seed = 1; seed < 500; seed++) {
-            const game = newGame(fresh(seed));
+            const game = newGame(seed);
             game.playerStand();
             const cards = game.getDealerHand().getCards();
 
@@ -163,7 +123,7 @@ describe("playing a hand", () => {
 
     it("hit() after standing is refused", () => {
         const seed = findSeed((g) => g.getPlayerHand().getHandValue() <= 16);
-        const game = newGame(fresh(seed));
+        const game = newGame(seed);
         game.playerStand();
         expect(game.playerHit()).toBe(false);
         expect(game.playerStand()).toBe(false);
@@ -171,7 +131,7 @@ describe("playing a hand", () => {
 
     it("hit() and stand() are refused once the player has busted", () => {
         const seed = findSeed((g) => g.getPlayerHand().getHandValue() >= 12 && g.getPlayerHand().getHandValue() <= 16);
-        const game = newGame(fresh(seed));
+        const game = newGame(seed);
         let guard = 0;
         while (game.playerHit() && guard++ < 20) {continue;}
 
@@ -185,21 +145,21 @@ describe("playing a hand", () => {
 
     it("a bust ends the hand without revealing the hole card", () => {
         const seed = findSeed((g) => g.getPlayerHand().getHandValue() >= 12 && g.getPlayerHand().getHandValue() <= 16);
-        const game = newGame(fresh(seed));
+        const game = newGame(seed);
         while (game.playerHit()) {continue;}
         expect(game.getPlayerHand().getHandValue()).toBeGreaterThan(21);
         expect(game.getDealerHand().getCardCount()).toBe(1);
     });
 
     it("dealerPlay() does nothing before the player has finished", () => {
-        const game = newGame(fresh(5));
+        const game = newGame(5);
         expect(game.dealerPlay()).toBe(false);
         expect(game.getDealerHand().getCardCount()).toBe(1);
     });
 
     it("a hand is not over while the player may still act", () => {
         const seed = findSeed((g) => g.getPlayerHand().getHandValue() < 21);
-        expect(newGame(fresh(seed)).checkOver()).toBe(false);
+        expect(newGame(seed).checkOver()).toBe(false);
     });
 });
 
@@ -207,7 +167,7 @@ describe("winner determination", () => {
     it("matches the final totals for every outcome", () => {
         const outcomes = new Set<string>();
         for (let seed = 1; seed < 3000; seed++) {
-            const game = newGame(fresh(seed));
+            const game = newGame(seed);
             game.playerStand();
             const p = game.getPlayerHand().getHandValue();
             const d = game.getDealerHand().getHandValue();
@@ -226,11 +186,11 @@ describe("winner determination", () => {
     it("a dealer bust loses the hand even though the dealer is over", () => {
         const seed = findSeed((g, s) => {
             if (g.getPlayerHand().getHandValue() > 21) {return false;}
-            const d = newGame(fresh(s));
+            const d = newGame(s);
             d.playerStand();
             return d.getDealerHand().getHandValue() > 21;
         });
-        const game = newGame(fresh(seed));
+        const game = newGame(seed);
         game.playerStand();
         expect(game.checkNotLoser()).toBe("player");
         expect(game.checkWinner()).toBe("player");
@@ -240,11 +200,11 @@ describe("winner determination", () => {
     it("player 21 against dealer 21 is a tie", () => {
         const seed = findSeed((g, s) => {
             if (g.getPlayerHand().getHandValue() !== 21) {return false;}
-            const d = newGame(fresh(s));
+            const d = newGame(s);
             d.playerStand();
             return d.getDealerHand().getHandValue() === 21;
         });
-        const game = newGame(fresh(seed));
+        const game = newGame(seed);
         game.playerStand();
         expect(game.checkWinner()).toBe("tie");
     });
@@ -253,10 +213,10 @@ describe("winner determination", () => {
 describe("persistence: rebuilding from the saved row", () => {
     it("restores a mid-hand state exactly", () => {
         for (let seed = 1; seed < 200; seed++) {
-            const game = newGame(fresh(seed));
+            const game = newGame(seed);
             if (game.getPlayerHand().getHandValue() < 21) {game.playerHit();}
 
-            const copy = reload(game);
+            const copy = reload(game, seed);
 
             expect(cardsOf(copy)).toEqual(cardsOf(game));
             expect(copy.checkOver()).toBe(game.checkOver());
@@ -267,10 +227,10 @@ describe("persistence: rebuilding from the saved row", () => {
 
     it("restores a finished hand, including the dealer's draws", () => {
         for (let seed = 1; seed < 300; seed++) {
-            const game = newGame(fresh(seed));
+            const game = newGame(seed);
             game.playerStand();
 
-            const copy = reload(game);
+            const copy = reload(game, seed);
 
             expect(cardsOf(copy)).toEqual(cardsOf(game));
             expect(copy.checkOver()).toBe(game.checkOver());
@@ -280,19 +240,19 @@ describe("persistence: rebuilding from the saved row", () => {
 
     it("a reloaded finished hand refuses further actions", () => {
         const seed = findSeed((g) => g.getPlayerHand().getHandValue() <= 16);
-        const game = newGame(fresh(seed));
+        const game = newGame(seed);
         game.playerStand();
-        const copy = reload(game);
+        const copy = reload(game, seed);
         expect(copy.playerHit()).toBe(false);
         expect(copy.playerStand()).toBe(false);
     });
 
     it("a reloaded game continues exactly like the original would have", () => {
         for (let seed = 1; seed < 200; seed++) {
-            const a = newGame(fresh(seed));
+            const a = newGame(seed);
             if (a.getPlayerHand().getHandValue() >= 21) {continue;}
 
-            const b = reload(a);
+            const b = reload(a, seed);
             a.playerHit();
             b.playerHit();
 
@@ -300,17 +260,11 @@ describe("persistence: rebuilding from the saved row", () => {
         }
     });
 
-    it("never changes the seed", () => {
-        const game = newGame(fresh(31415));
-        game.playerHit();
-        expect(reload(game).getGameData().deck_seed).toBe(31415);
-    });
-
     it("rebuilds a bust without a revealed hole card", () => {
         const seed = findSeed((g) => g.getPlayerHand().getHandValue() >= 12 && g.getPlayerHand().getHandValue() <= 16);
-        const game = newGame(fresh(seed));
+        const game = newGame(seed);
         while (game.playerHit()) {continue;}
-        const copy = reload(game);
+        const copy = reload(game, seed);
         expect(copy.getDealerHand().getCardCount()).toBe(1);
         expect(copy.checkWinner()).toBe("dealer");
         expect(copy.checkOver()).toBe(true);
@@ -318,7 +272,7 @@ describe("persistence: rebuilding from the saved row", () => {
 
     it("plays all of a long stack of hands without drawing past the shoe", () => {
         for (let seed = 1; seed < 400; seed++) {
-            const game = newGame(fresh(seed));
+            const game = newGame(seed);
             while (game.getPlayerHand().getHandValue() < 17 && game.playerHit()) {continue;}
             game.playerStand();
             const total = game.getPlayerHand().getCardCount() + game.getDealerHand().getCardCount();

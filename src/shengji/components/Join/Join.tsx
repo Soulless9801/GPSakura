@@ -1,8 +1,8 @@
-import { useState, useCallback } from "react";
-
-import GameRoom from "/src/shengji/components/GameRoom/GameRoom";
+import { lazy, Suspense, useState } from "react";
 
 import "./Join.css";
+
+const GameRoom = lazy(() => import("/src/shengji/components/GameRoom/GameRoom"));
 
 export default function Join() {
 
@@ -16,12 +16,12 @@ export default function Join() {
     const prevRoom = localStorage.getItem("sjRoomId");
     const prevUser = localStorage.getItem("sjUsername");
 
-    const joinRoom = useCallback(() => {
+    const joinRoom = () => {
         if (!tempId || !username || !/^[a-zA-Z0-9_-]+$/.test(tempId.trim())) {return;}
         localStorage.setItem("sjRoomId", tempId);
         localStorage.setItem("sjUsername", username);
         setRoomId(tempId);
-    }, [tempId, username]);
+    };
 
     const rejoinRoom = () => {
         if (!prevRoom || !prevUser) {return;}
@@ -38,9 +38,9 @@ export default function Join() {
                     <div className="ui-cluster sjJoinForm">
                         <input type="text" aria-label="Username" placeholder="Username" value={username} onChange={(e) => { setUsername(e.target.value); }} />
                         <input type="text" aria-label="Room ID" placeholder="Room ID" value={tempId} onChange={(e) => { setTempId(e.target.value); }} />
-                        <button onClick={() => { joinRoom(); }}>Join Room</button>
+                        <button onClick={joinRoom}>Join Room</button>
                         {prevRoom && prevUser && (
-                            <button onClick={() => { rejoinRoom(); }} className="sjRejoinCard">
+                            <button onClick={rejoinRoom} className="sjRejoinCard">
                                 Rejoin Room <strong>{prevRoom}</strong> as <strong>{prevUser}</strong>
                             </button>
                         )}
@@ -49,7 +49,7 @@ export default function Join() {
             ) : (
                 <div className="sjGame">
                     <button onClick={() => { setRoomId(null); }}>Leave Room</button>
-                    <GameRoom roomId={roomId} username={username} />
+                    <Suspense fallback={null}><GameRoom roomId={roomId} username={username} /></Suspense>
                 </div>
             )}
         </div>

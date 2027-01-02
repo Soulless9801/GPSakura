@@ -5,7 +5,7 @@ import { deserialize } from "/src/utils/serial";
 import { useAbly } from "/src/shengji/server/ably";
 import { comparePicks, onePerPlayer } from "/src/shengji/server/presence";
 import type { Pick, PresenceData, PresenceEntry } from "/src/shengji/server/presence";
-import type { GameRequest} from "/src/services/request";
+import type { GameRequest } from "/src/services/request";
 import { clientRequest } from "/src/services/request";
 
 import type * as SJGame from "/src/shengji/core/game";
@@ -23,12 +23,16 @@ import Hand from "/src/components/tools/Hand/Hand";
 import Card from "/src/components/tools/Card/Card";
 
 import './GameRoom.css';
-import type { Identity} from "/src/utils/verify";
+import type { Identity } from "/src/utils/verify";
 import { getIdentity, issueIdentity } from "/src/utils/verify";
 
 // Specific Request
 
 const SJRequest = async (request: GameRequest) => clientRequest(request, "sjg-button__game", "shengji-game-room");
+
+const runAsync = (action: () => Promise<unknown>): void => {
+    void action().catch(() => undefined);
+};
 
 // how often to check that the hand on screen is not an old one, in ms
 const HAND_CHECK_TIME = 1000;
@@ -83,7 +87,7 @@ function GameInfo({ identity, roomId, team, game, missing }: GameInfoProps) {
     const [hand, setHand] = useState<SJCore.Hand | null>(null);
     const handRef = useRef<HandRef>(null);
 
-    const [kitty, setKitty] = useState<SJCore.Card[] | null>([]);
+    const [kitty, setKitty] = useState<SJCore.Card[]>([]);
     const kittyRef = useRef<HandRef>(null);
 
     // the game on screen, and the revision its shown hand is from
@@ -99,120 +103,50 @@ function GameInfo({ identity, roomId, team, game, missing }: GameInfoProps) {
         setHand(SJCore.Hand.deserialize(hand));
     };
 
-    const runAsync = <T,>(action: () => Promise<T>): void => {
-        void action().catch(() => undefined);
-    };
-
     const phase = !game ? null : game.over ? "over" : game.draw ? "draw" : game.exchangingKitty ? "kitty" : "play";
 
-    async function drawCard() {
-        const res = await SJRequest({
-            roomId,
-            action: "draw",
-            identity,
-        });
+    const nameOf = (seat: number): string | undefined => game?.info.get(game.players[seat])?.username;
 
-        showHand(res);
-    }
+    const send = (action: string, payload?: GameRequest["payload"]) => SJRequest({ roomId, identity, action, payload });
 
-    async function getHand() {
-        const res = await SJRequest({
-            roomId,
-            action: "hand",
-            identity,
-        });
+    const getHand = async () => { showHand(await send("hand")); };
 
-        showHand(res);
-    }
+    const drawCard = async () => { showHand(await send("draw")); };
 
     async function callTrump() {
         const cards = handRef.current?.getActiveCards() || [];
         if (cards.length === 0) {return;} // must select cards to call trump
         if (!SJComp.isAllSame(cards) && !SJComp.isAllJokers(cards)) {return;} // must be all same card or jokers to call trump
-        await SJRequest({
-            roomId,
-            action: "trump",
-            identity,
-            payload: {
-                trump: JSON.stringify({
-                    suit: cards[0].suit,
-                    rank: cards[0].rank,
-                }),
-            }
-        });
+        const { suit, rank } = cards[0];
+        await send("trump", { trump: JSON.stringify({ suit, rank }) });
     }
 
-    async function playCards() {
+    async function playCards(action: "play" | "throw") {
         const cards = handRef.current?.getActiveCards() || [];
         if (cards.length === 0) {return;} // must select cards to play
-        const play = { cards: cards.map(c => ({ suit: c.suit, rank: c.rank })) }; // assert type
-        const res = await SJRequest({
-            roomId,
-            action: "play",
-            identity,
-            payload: {
-                play: JSON.stringify(play),
-            }
-        });
-
-        showHand(res);
-    }
-
-    async function throwCards() {
-        const cards = handRef.current?.getActiveCards() || [];
-        if (cards.length === 0) {return;} // must select cards to throw
-        const play = { cards: cards.map(c => ({ suit: c.suit, rank: c.rank })) }; // assert type
-        const res = await SJRequest({
-            roomId,
-            action: "throw",
-            identity,
-            payload: {
-                play: JSON.stringify(play),
-            }
-        });
-
-        showHand(res);
+        showHand(await send(action, { play: JSON.stringify({ cards }) }));
     }
 
     async function getKitty() {
-        const res = await SJRequest({
-            roomId,
-            action: "kitty",
-            identity,
-        });
-
+        const res = await send("kitty");
         if (res !== null) {setKitty(deserialize<{ kitty: SJCore.Card[] }>(res).kitty);}
     }
 
     async function speedDraw() {
         if (phase !== "draw") {return;}
         if (!window.confirm("Are you sure you want to speed draw?")) {return;}
-        await SJRequest({
-            roomId,
-            action: "speed",
-            identity,
-        });
+        await send("speed");
     }
 
     async function exchangeKitty() {
         const give = handRef.current?.getActiveCards() || [];
         const receive = kittyRef.current?.getActiveCards() || [];
-        const res = await SJRequest({
-            roomId,
-            action: "exchange",
-            identity,
-            payload: {
-                give: JSON.stringify(give),
-                receive: JSON.stringify(receive),
-            }
-        });
-
-        showHand(res);
+        showHand(await send("exchange", { give: JSON.stringify(give), receive: JSON.stringify(receive) }));
     }
 
     const [help, setHelp] = useState<boolean>(false); // toggle advice display
     const advice = useMemo<SJAdvt.Advice | null>(() => {
-        if (!game || !hand || !help || game.over || game.draw || game.exchangingKitty || game.players[game.turn] !== identity?.clientId) {return null;}
+        if (!game || !hand || !help || phase !== "play" || game.players[game.turn] !== identity?.clientId) {return null;}
         let i = game.leader;
         const tricks : SJAdvt.Move[] = [];
         for (let steps = 0; steps < game.players.length && i !== game.turn; steps++) {
@@ -283,19 +217,19 @@ function GameInfo({ identity, roomId, team, game, missing }: GameInfoProps) {
                         <div className="ui-stack sjg-trump">
                             <p>Trump</p>
                             {trumpCard ? <Card card={trumpCard} /> : <p><strong>None</strong></p>}
-                            <p>Declared <strong>{game.declaredCopies}</strong>x by <strong>{game.info.get(game.players[game.declarer])?.username}</strong></p>
+                            <p>Declared <strong>{game.declaredCopies}</strong>x by <strong>{nameOf(game.declarer)}</strong></p>
                         </div>
                         <div className="sjg-info">
                             <p>Trump: <strong>{game.trump.rank}</strong></p>
-                            <p>Dealer (庄):  <strong>{game.info.get(game.players[game.dealer])?.username}</strong></p>
+                            <p>Dealer (庄):  <strong>{nameOf(game.dealer)}</strong></p>
                         </div>
                         <div className="sjg-info">
                             <p>Team: {(team === -1 ? "Spectator" : (game.attackers === team) ? "Attack" : "Defense")}</p>
                             <p>Points (分): <strong>{game.score}</strong></p>
                         </div>
                         <div className="sjg-info">
-                            <p>Winning: <strong>{game.info.get(game.players[game.winner])?.username}</strong></p>
-                            <p>Turn: <strong>{game.info.get(game.players[game.turn])?.username}</strong></p>
+                            <p>Winning: <strong>{nameOf(game.winner)}</strong></p>
+                            <p>Turn: <strong>{nameOf(game.turn)}</strong></p>
                         </div>
                     </div>
                     <hr />
@@ -316,14 +250,14 @@ function GameInfo({ identity, roomId, team, game, missing }: GameInfoProps) {
                             {identity?.clientId === game.players[game.dealer] && (
                                 <>
                                     <p>Kitty (底牌)</p>
-                                    <Hand ref={kittyRef} cards={kitty || []} className="sjg-hand__wrapper"/>
+                                    <Hand ref={kittyRef} cards={kitty} className="sjg-hand__wrapper"/>
                                     <div className="sjg-button__group">
                                         <button className="sjg-button__game" onClick={() => { runAsync(exchangeKitty); }} disabled={actionDisabled}>Exchange Kitty</button>
                                         <button className="sjg-button__game" onClick={() => { runAsync(getKitty); }} disabled={actionDisabled}>Get Kitty</button>
                                     </div>
                                 </>
                             ) || (
-                                <p>Waiting for <strong>{game.info.get(game.players[game.dealer])?.username}</strong> to look at their kitty.</p>
+                                <p>Waiting for <strong>{nameOf(game.dealer)}</strong> to look at their kitty.</p>
                             )}
                         </div>
                     )}
@@ -342,8 +276,8 @@ function GameInfo({ identity, roomId, team, game, missing }: GameInfoProps) {
                                 <div className="sjg-button__group">
                                     {phase === "play" && (
                                         <>
-                                            <button className="sjg-button__game" onClick={() => { runAsync(playCards); }} disabled={actionDisabled}>Play Cards</button>
-                                            <button className="sjg-button__game" onClick={() => { runAsync(throwCards); }} disabled={actionDisabled}>Throw (甩)</button>
+                                            <button className="sjg-button__game" onClick={() => { runAsync(() => playCards("play")); }} disabled={actionDisabled}>Play Cards</button>
+                                            <button className="sjg-button__game" onClick={() => { runAsync(() => playCards("throw")); }} disabled={actionDisabled}>Throw (甩)</button>
                                         </>
                                     )}
                                     {(phase === "kitty" || phase === "draw") && (
@@ -378,23 +312,14 @@ export default function GameRoom({ roomId, username }: { roomId: string, usernam
     const [identity, setIdentity] = useState<Identity | null>(null);
     const ably = useAbly({ request: identity });
 
-    const runAsync = <T,>(action: () => Promise<T>): void => {
-        void action().catch(() => undefined);
-    };
-
     // "Authenticate" user
 
     useEffect(() => {
 
-        const identify = async () => {
-            await getIdentity("ablyClientId", "ablySignature", issueIdentity, false).then((id) => {
-                if (!id) {return;}
-                setIdentity(id);
-            });
-        }
-
-        runAsync(identify);
-
+        runAsync(async () => {
+            const id = await getIdentity("ablyClientId", "ablySignature", issueIdentity);
+            if (id) {setIdentity(id);}
+        });
     }, []);
 
     // Game state
@@ -404,22 +329,14 @@ export default function GameRoom({ roomId, username }: { roomId: string, usernam
     // Game actions
 
     async function startGame() {
-        if (team < 0) {return false;}
-        return SJRequest({
-            roomId,
-            action: "start",
-            identity,
-        });
+        if (team < 0) {return;}
+        await SJRequest({ roomId, action: "start", identity });
     }
 
     async function endGame() {
-        if (team < 0) {return false;}
-        if (!window.confirm("Are you sure you want to end the current game?")) {return false;}
-        return SJRequest({
-            roomId,
-            action: "end",
-            identity,
-        });
+        if (team < 0) {return;}
+        if (!window.confirm("Are you sure you want to end the current game?")) {return;}
+        await SJRequest({ roomId, action: "end", identity });
     }
 
     // Player team

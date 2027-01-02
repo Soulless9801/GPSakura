@@ -4,7 +4,7 @@ dotenv.config();
 
 import Ably from 'ably';
 
-import { errorJSON, successJSON } from './data/json.ts';
+import { errorJSON, errorMessage, successJSON } from './data/json.ts';
 
 import { verify } from "./create-session";
 
@@ -33,7 +33,6 @@ export default async function handler(request: Request): Promise<Response> {
         return successJSON(tokenRequest);
 
     } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return errorJSON(`ably-auth: Internal server error ${message}`, 500);
+        return errorJSON(`ably-auth: Internal server error ${errorMessage(error)}`, 500);
     }
 }

@@ -1,8 +1,8 @@
 import { MIN_BET } from '../../core/rules';
-import { useState, useCallback, useEffect } from "react";
+import { useState, useEffect } from "react";
 
 import type { GameRequest } from "/src/services/request";
-import { clientRequest } from "/src/services/request";
+import { clientRequest, postFunction } from "/src/services/request";
 
 import { deserialize } from "/src/utils/serial";
 
@@ -21,12 +21,7 @@ import "./GameRoom.css";
 const BJRequest = async (request: GameRequest) => clientRequest(request, "bjg-button", "blackjack-game-room");
 
 const gen = async (): Promise<Identity | null> => {
-    const res = await fetch("/.netlify/functions/neon-create-user", {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/json",
-        },
-    });
+    const res = await postFunction("neon-create-user");
     if (!res.ok) {return null;}
 
     const data = await res.text();
@@ -48,15 +43,9 @@ export default function GameRoom() {
     const [identity, setIdentity] = useState<Identity | null>(null);
 
     useEffect(() => {
-        const identify = async () => {
-            await getIdentity("bjClientId", "bjSignature", gen, false).then((id) => {
-                if (!id) {return;}
-                setIdentity(id);
-            });
-        }
-
-        void identify().catch(() => undefined);
-
+        void getIdentity("bjClientId", "bjSignature", gen)
+            .then((id) => { if (id) {setIdentity(id);} })
+            .catch(() => undefined);
     }, []);
 
     const [playerCards, setPlayerCards] = useState<BJCore.Hand | null>(null);
@@ -67,92 +56,31 @@ export default function GameRoom() {
     const [money, setMoney] = useState<number>(0);
     const [bet, setBet] = useState<number>(MIN_BET);
 
-    async function getMoney() {
-        const res = await BJRequest({
-            action: "money",
-            identity,
-            roomId: gameId,
-        });
-
-        setJson(res);
+    function send(action: string, payload?: GameRequest["payload"]): void {
+        void BJRequest({ action, identity, roomId: gameId, payload }).then(showReply).catch(() => undefined);
     }
 
     useEffect(() => {
-        if (!identity) {return;}
-        void getMoney().catch(() => undefined);
+        if (identity) {send("money");}
     }, [identity]);
 
-    async function refillMoney() {
-        const res = await BJRequest({
-            action: "refill",
-            identity,
-            roomId: gameId,
-        });
-
-        setJson(res);
-    }
-
-    async function startGame() {
-        const res = await BJRequest({
-            action: "start",
-            identity,
-            roomId: gameId,
-            payload: {
-                bet_amount: bet,
-            }
-        });
-    
-        setJson(res);
-    }
-
-    async function loadGame() {
-        const res = await BJRequest({
-            action: "load",
-            identity,
-            roomId: gameId,
-        });
-    
-        setJson(res);
-    } 
-
-    async function hit() {
-        const res = await BJRequest({
-            action: "hit",
-            identity,
-            roomId: gameId,
-        });
-    
-        setJson(res);
-    }
-
-    async function stand() {
-        const res = await BJRequest({
-            action: "stand",
-            identity,
-            roomId: gameId,
-        });
-    
-        setJson(res);
-    }
-
-    const setJson = useCallback((data: string | null): void => {
+    function showReply(data: string | null): void {
         if (data === null) {return;}
         const ret = deserialize<{
             id?: number,
             money?: number,
-            player_cards?: BJCore.HandData, 
-            dealer_cards?: BJCore.HandData, 
-            over?: boolean, 
-            status?: string 
+            player_cards?: { cards: BJCore.Card[] },
+            dealer_cards?: { cards: BJCore.Card[] },
+            over?: boolean,
+            status?: string
         }>(data);
 
         if (ret.money !== undefined) {setMoney(ret.money);}
-        if (ret.over) {setStatus(ret.status || null);}
-        else {setStatus(null);}
+        setStatus(ret.over ? ret.status || null : null);
         if (ret.id !== undefined) {setGameId(String(ret.id));}
-        if (ret.player_cards) {setPlayerCards(BJCore.Hand.deserialize(ret.player_cards));}
-        if (ret.dealer_cards) {setDealerCards(BJCore.Hand.deserialize(ret.dealer_cards));}
-    }, [gameId]);
+        if (ret.player_cards) {setPlayerCards(new BJCore.Hand(ret.player_cards.cards));}
+        if (ret.dealer_cards) {setDealerCards(new BJCore.Hand(ret.dealer_cards.cards));}
+    }
 
     return (
         <div className="ui-panel ui-stack bjg-wrapper">
@@ -177,20 +105,20 @@ export default function GameRoom() {
                 <p>Money: {money}</p>
             </div>
             <div className="ui-cluster bjg-actions">
-                <button onClick={() => { void loadGame().catch(() => undefined); }} className="bjg-button">
+                <button onClick={() => { send("load"); }} className="bjg-button">
                     Load Game
                 </button>
-                <button onClick={() => { void startGame().catch(() => undefined); }} disabled={!identity || bet < MIN_BET || bet > money} className="bjg-button">
+                <button onClick={() => { send("start", { bet_amount: bet }); }} disabled={!identity || bet < MIN_BET || bet > money} className="bjg-button">
                     Start Game
                 </button>
                 <Form init={bet} min={MIN_BET} max={Math.max(money, MIN_BET)} onChange={setBet} />
-                <button onClick={() => { void hit().catch(() => undefined); }} className="bjg-button">
+                <button onClick={() => { send("hit"); }} className="bjg-button">
                     Hit
                 </button>
-                <button onClick={() => { void stand().catch(() => undefined); }} className="bjg-button">
+                <button onClick={() => { send("stand"); }} className="bjg-button">
                     Stand
                 </button>
-                <button onClick={() => { void refillMoney().catch(() => undefined); }} className="bjg-button">
+                <button onClick={() => { send("refill"); }} className="bjg-button">
                     Refill
                 </button>
             </div>

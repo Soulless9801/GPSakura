@@ -78,10 +78,8 @@ export class Deck {
         return this.cards.pop() ?? null;
     }
 
-    // `this.prototype` (not `Deck.prototype`) so a subclass calling super.deserialize gets
-    // an instance of the subclass back
-    static deserialize(this: typeof Deck, data: DeckData): Deck {
-        const deck = Object.create(this.prototype) as Deck;
+    static deserialize(data: DeckData): Deck {
+        const deck = new Deck(0);
         deck.cards = [...data.cards];
         return deck;
     }

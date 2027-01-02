@@ -1,17 +1,15 @@
-import { lazy, Suspense } from "react";
-
 import Join from "/src/shengji/components/Join/Join";
+import Test from "/src/shengji/components/Test/Test";
 
 import "./ShengJiApp.css";
-
-const Test = lazy(() => import("/src/shengji/components/Test/Test"));
 
 export default function ShengJiApp() {
 
     return (
         <div className="sjWrapper">
             <Join />
-            <Suspense fallback={null}><hr /><Test /></Suspense>
+            <hr />
+            <Test />
         </div>
     );
 }

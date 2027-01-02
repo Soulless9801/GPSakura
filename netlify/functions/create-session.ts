@@ -3,7 +3,7 @@ import crypto from 'crypto';
 
 dotenv.config();
 
-import { errorJSON, successJSON } from './data/json.ts';
+import { errorJSON, errorMessage, successJSON } from './data/json.ts';
 
 const { SESSION_SECRET } = process.env;
 
@@ -61,7 +61,6 @@ export default async function handler(request: Request): Promise<Response> {
         return errorJSON(`create-session: Invalid action ${action}`, 400);
 
     } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return errorJSON(`create-session: Internal server error ${message}`, 500);
+        return errorJSON(`create-session: Internal server error ${errorMessage(error)}`, 500);
     }
 }

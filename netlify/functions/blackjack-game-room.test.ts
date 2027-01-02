@@ -4,7 +4,6 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { games, players } from "../../db/schema";
-import { Deck } from "../../src/blackjack/core/entities";
 import { Game } from "../../src/blackjack/core/game";
 import { post } from "../../src/test/http";
 import { createNeonHarness } from "../../test/harness/neon";
@@ -17,6 +16,8 @@ const SECRET = vi.hoisted(() => {
 vi.mock("dotenv", () => ({ default: { config: vi.fn() } }));
 
 import handler from "../entrypoints/blackjack-game-room";
+import RNG from "../../src/entities/rng";
+import { ALL_CARDS } from "../../src/entities/card";
 import { shuffledDeck } from "./blackjack-game-room";
 
 let harness: Awaited<ReturnType<typeof createNeonHarness>>;
@@ -42,7 +43,7 @@ const seedGame = (seed: number): void => {
 };
 
 const fresh = (seed: number): Game =>
-    new Game({ player_cards: 2, dealer_cards: 1, deck_seed: seed, bet_amount: 10, settled: false }, shuffledDeck(seed));
+    new Game({ player_cards: 2, dealer_cards: 1 }, shuffledDeck(seed));
 
 function findSeed(pred: (seed: number) => boolean, limit = 200_000): number {
     for (let seed = 1; seed < limit; seed++) {
@@ -303,7 +304,7 @@ describe("starting a hand", () => {
 
 describe("the deck", () => {
     const order = (deck: ReturnType<typeof shuffledDeck>): string[] =>
-        Array.from({ length: 52 }, () => deck.draw()).map((card) => `${String(card?.suit)}:${String(card?.rank)}`);
+        deck.map(({ suit, rank }) => `${suit}:${String(rank)}`).reverse(); // dealt from the end
 
     it("holds all 52 cards, in the same order for the same seed and another for the next", () => {
         expect(new Set(order(shuffledDeck(7))).size).toBe(52);
@@ -319,7 +320,7 @@ describe("the deck", () => {
     });
 
     it("is not one the browser can shuffle", () => {
-        expect(order(shuffledDeck(7))).not.toEqual(order(new Deck(1, 7)));
+        expect(order(shuffledDeck(7))).not.toEqual(order(new RNG(7).shuffle(ALL_CARDS.filter((card) => card.suit !== "jokers"))));
     });
 
     it("puts every card first about equally often", () => {

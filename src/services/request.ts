@@ -29,21 +29,19 @@ function disableButtons(className: string) {
     }, timeout);
 }
 
-export async function clientRequest(request: ClientRequest, className: string, functionName: string) {
-
-    disableButtons(className);
-
-    const res =  await fetch(`/.netlify/functions/${functionName}`, {
+/** POST to a Netlify function. */
+export function postFunction(functionName: string, body?: object): Promise<Response> {
+    return fetch(`/.netlify/functions/${functionName}`, {
         method: "POST",
         headers: {
             "Content-Type": "application/json",
         },
-        body: JSON.stringify(request),
+        body: JSON.stringify(body),
     });
+}
 
-    if (!res.ok) {return null;}
-
-    const data = await res.text();
-
-    return data;
+export async function clientRequest(request: ClientRequest, className: string, functionName: string): Promise<string | null> {
+    disableButtons(className);
+    const res = await postFunction(functionName, request);
+    return res.ok ? res.text() : null;
 }
